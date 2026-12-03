@@ -1,5 +1,7 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
+using System.Threading;
 using System.Linq;
 using System.Management;
 using System.Net;
@@ -12,7 +14,7 @@ namespace CrossPet
 {
     /// <summary>
     /// Gemini 额度（可选，默认关）：和 macOS 版一样，向本机正在运行的 Antigravity 后台服务（language_server）问一次额度——
-    /// Antigravity 自己的界面就是这样拿额度的。令牌从它的启动参数里取（每次启动随机生成、只在本机有效，不是账号凭据），
+    /// Antigravity 自己的界面就是这样拿额度的。令牌从它的启动参数或进程环境里取（每次启动随机生成、只在本机有效，不是账号凭据），
     /// 只在内存里用，只发给 127.0.0.1；只信任本机的自签名证书。Antigravity 没开就不显示。
     /// </summary>
     static partial class AntigravityQuota
@@ -22,7 +24,21 @@ namespace CrossPet
             // 只信任本机 127.0.0.1 的自签名证书（Antigravity 后台服务用的是自签名 HTTPS）
             ServerCertificateCustomValidationCallback = (req, cert, chain, errors) => req.RequestUri.Host == "127.0.0.1",
         }) { Timeout = TimeSpan.FromSeconds(5) };
+        static readonly object cacheLock = new object();
         static int cachedPid, cachedPort;
+        static (int pid, string token)? activityServer;
+
+        static List<int> Ports(int pid)
+        {
+            lock (cacheLock)
+                if (cachedPid == pid && cachedPort > 0) return new List<int> { cachedPort };
+            return ListeningPorts(pid);
+        }
+
+        static void CachePort(int pid, int port)
+        {
+            lock (cacheLock) { cachedPid = pid; cachedPort = port; }
+        }
         /// <summary>最近一次找服务的结果（反馈「额度不对」用）</summary>
         public static string LastNote = "还没查过";
 
@@ -31,7 +47,7 @@ namespace CrossPet
             var server = FindServer();
             if (server == null) { LastNote = $"{DateTime.Now:MM-dd HH:mm} 没找到 Antigravity 的服务进程"; return null; }
             var (pid, token) = server.Value;
-            var ports = cachedPid == pid ? new List<int> { cachedPort } : ListeningPorts(pid);
+            var ports = Ports(pid);
             LastNote = $"{DateTime.Now:MM-dd HH:mm} 找到服务进程，监听端口 {ports.Count} 个";
             // 每个端口先问「额度汇总」（和 Antigravity 的「View Usage」同一份数据，刚对话完就更新），旧版没有这个接口时退回「用户状态」
             // （里面的额度是缓存，会慢几分钟；2026-10-14 实测 View Usage 已经 98%，用户状态里还是 100%）。和 macOS 版 askAntigravity 一致
@@ -49,12 +65,55 @@ namespace CrossPet
                     if (res.StatusCode != HttpStatusCode.OK) continue;
                     var q = Parse(Store.Json.DeserializeObject(await res.Content.ReadAsStringAsync()));
                     if (q == null) continue;
-                    cachedPid = pid; cachedPort = port;
+                    CachePort(pid, port);
                     return q;
                 }
                 catch { }
             }
-            cachedPid = 0;
+            CachePort(0, 0);
+            return null;
+        }
+
+        internal static async Task<(int pid, Dictionary<string, object> sessions)?> ReadActivity()
+        {
+            (int pid, string token)? server;
+            lock (cacheLock) server = activityServer;
+            if (server.HasValue)
+            {
+                try { using (var process = Process.GetProcessById(server.Value.pid)) { if (process.HasExited) server = null; } }
+                catch { server = null; }
+            }
+            if (!server.HasValue) server = FindServer();
+            lock (cacheLock) activityServer = server;
+            if (!server.HasValue) return null;
+            var (pid, token) = server.Value;
+            foreach (var port in Ports(pid))
+            {
+                try
+                {
+                    using (var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(2)))
+                    using (var request = new HttpRequestMessage(HttpMethod.Post,
+                        $"https://127.0.0.1:{port}/exa.language_server_pb.LanguageServerService/GetAllCascadeTrajectories"))
+                    {
+                        request.Content = new StringContent("{}", Encoding.UTF8, "application/json");
+                        request.Headers.Add("X-Codeium-Csrf-Token", token);
+                        using (var response = await http.SendAsync(request, timeout.Token))
+                        {
+                            if (response.StatusCode != HttpStatusCode.OK) continue;
+                            var text = await response.Content.ReadAsStringAsync();
+                            if (text.Length > 8_000_000) continue;
+                            var rows = AntigravityActivity.Sessions(Store.Json.DeserializeObject(text),
+                                DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() / 1000.0);
+                            if (rows == null) continue;
+                            CachePort(pid, port);
+                            return (pid, rows);
+                        }
+                    }
+                }
+                catch { }
+            }
+            lock (cacheLock) activityServer = null;
+            CachePort(0, 0);
             return null;
         }
 
@@ -69,7 +128,7 @@ namespace CrossPet
                         var path = p["ExecutablePath"] as string ?? "";
                         var cmd = p["CommandLine"] as string ?? "";
                         if (path.IndexOf("antigravity", StringComparison.OrdinalIgnoreCase) < 0) continue;
-                        var token = Arg(cmd, "--csrf_token");
+                        var token = Arg(cmd, "--csrf_token") ?? ProcessEnvironment.ReadVariable(Convert.ToInt32(p["ProcessId"]), "ANTIGRAVITY_SERVER_CSRF_TOKEN");
                         if (token != null) return (Convert.ToInt32(p["ProcessId"]), token);
                     }
             }

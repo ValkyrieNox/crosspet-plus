@@ -11,6 +11,8 @@
     <Compile Include="../../../app/windows/src/SpritePath.cs" />
     <Compile Include="../../../app/windows/src/ConcealStyle.cs" />
     <Compile Include="../../../app/windows/src/AntigravityQuota.Parse.cs" />
+    <Compile Include="../../../app/windows/src/AntigravityActivity.cs" />
+    <Compile Include="../../../app/windows/src/ProcessEnvironment.cs" />
     <Compile Include="../../../app/windows/src/ZoomCheck.cs" />
     <Compile Include="../../../app/windows/src/InstallCheck.cs" />
     <Compile Include="../../../app/windows/src/ZOrderRule.cs" />

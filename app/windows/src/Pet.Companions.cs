@@ -360,8 +360,24 @@ namespace CrossPet
         void NoteCharState(string id, string json, string pose, DateTime at)
         {
             charStates[id] = (json, pose, at);
-            if (!CompanionsForwarding || Paused || clientStateSeen.Contains(id)) return;
-            foreach (var c in companions.Values.Where(c => c.Character == id && c.Client != null)) c.ApplyState(json, pose);
+            if (!CompanionsForwarding || Paused) return;
+            if (!clientStateSeen.Contains(id))
+            {
+                foreach (var c in companions.Values.Where(c => c.Character == id && c.Client != null)) c.ApplyState(json, pose);
+            }
+            else if (id == "gemini" && agyActivitySource != null && Store.Json.DeserializeObject(json) is Dictionary<string, object> state)
+            {
+                var sessions = Store.ReadJson(Path.Combine(Store.State, "gemini-sessions.json"));
+                var client = AntigravityActivity.ClientForState(state, sessions, id);
+                var key = id + "@" + client;
+                if (clientStates.TryGetValue(key, out var newer) && (newer.at - at).TotalSeconds > 2) return;
+                state["character"] = id;
+                state["client"] = client;
+                var routed = Store.Json.Serialize(state);
+                clientStates[key] = (routed, pose, at);
+                Js($"applyClientState({Q(id)}, {Q(client)}, {routed})");
+                foreach (var c in companions.Values.Where(c => c.Key == key)) c.ApplyState(routed, pose);
+            }
         }
 
         /// <summary>会话表变了（Poll 读到 &lt;角色&gt;-sessions.json 时调）：每只拿她自己客户端的那份</summary>

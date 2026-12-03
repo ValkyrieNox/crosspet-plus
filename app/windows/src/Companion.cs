@@ -208,6 +208,7 @@ namespace CrossPet
         /// <summary>她的页面发来的消息：鼠标（pointer，见 index.html 的 setPointerBridge）；摸头记给主桌宠页面（友谊记账只在那里做）；道别演完了关窗口</summary>
         void HandleMessage(Dictionary<string, object> m)
         {
+            if (m.TryGetValue("quotaLayout", out var quotaLayout) && quotaLayout is bool resizeQuota && resizeQuota) { ApplySizes(Pet.Anchor.Feet); return; }
             if (m.TryGetValue("pointer", out var pv) && pv is string pointer)
             {
                 // 拖窗口要进系统的移动循环（松手才返回）：排到网页控件的回调返回之后

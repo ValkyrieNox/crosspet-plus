@@ -369,8 +369,21 @@ extension App {
     /// 按角色的状态（pollStates 读到 <角色>-state.json 时调）：旧钩子没写按客户端的那份时，交给这个角色收编了客户端的那只
     func noteCharState(_ id: String, _ text: String, _ stamp: Date) {
         charStates[id] = (text, stamp)
-        guard companionsForwarding, !pauseRealEvents, !clientStateSeen.contains(id) else { return }
-        for c in companions.values where c.character == id && c.client != nil { c.applyState(text, at: stamp) }
+        guard companionsForwarding, !pauseRealEvents else { return }
+        if !clientStateSeen.contains(id) {
+            for c in companions.values where c.character == id && c.client != nil { c.applyState(text, at: stamp) }
+        } else if id == "gemini", agyActivitySource != nil,
+                  let data = text.data(using: .utf8), var state = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+            let client = AntigravityActivity.client(for: state, sessions: nativeSessions(id), fallback: id)
+            let key = "\(id)@\(client)"
+            if let newer = clientStates[key], newer.at.timeIntervalSince(stamp) > 2 { return }
+            state["character"] = id
+            state["client"] = client
+            let json = ClawdSnapshot.json(state)
+            clientStates[key] = (json, stamp)
+            js("applyClientState(\(quote(id)), \(quote(client)), \(json))")
+            for c in companions.values where c.key == key { c.applyState(json, at: stamp) }
+        }
     }
 
     /// 会话表变了（pollStates 读到 <角色>-sessions.json 时调）：每只拿她自己客户端的那份

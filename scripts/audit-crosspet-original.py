@@ -23,10 +23,14 @@ ADAPTERS = {
 }
 
 
-# Command-preview adaptations are pinned as complete files. Additional edits
-# to the renderer are still reported, including changes outside the terminal.
-TERMINAL_RENDERER_BLOBS = {
-    "app/web/index.html": "370d080ebc33d7c4aba3d123dc320a1c65d39d07",
+# User-requested command previews, Antigravity compatibility and quota layout
+# adaptations are pinned as complete files. Further edits still fail the audit.
+APPROVED_SOURCE_BLOBS = {
+    "app/windows/src/Pet.Companions.cs": "f59828f62ed7bb176348f33e56877f1cda089d16",
+    "app/windows/src/Companion.cs": "da1fbbdf7c248ceadf6fe42b58b185e538048edb",
+    "app/windows/src/AntigravityQuota.cs": "519af4c9d6aaec79b23f2fb31463ed24c596877e",
+    "app/web/quota-bars.js": "0b285175c4db4d2d5c8cab87fa699ae56e4636d5",
+    "app/web/index.html": "a2a17dbc29e3b31f1f5703fc945e556379b442e0",
     "app/web/effects.js": "e1b6de428a6f57bc35fd2c73e0e62d93e51e22bb",
 }
 
@@ -56,7 +60,7 @@ def main():
             failures.append("Missing original file: " + relative)
             continue
         data = path.read_bytes()
-        approved = TERMINAL_RENDERER_BLOBS.get(relative)
+        approved = APPROVED_SOURCE_BLOBS.get(relative)
         if approved and hashlib.sha1(b"blob " + str(len(data)).encode() + b"\0" + data).hexdigest() == approved:
             continue
         if relative == "app/web/index.html":

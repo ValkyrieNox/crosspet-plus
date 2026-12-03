@@ -23,9 +23,10 @@ extension App {
         return value
     }
     func mergedClawdSessions(_ id: String, _ text: String) -> String {
-        guard isPlus else { return text }
         let native = text.data(using: .utf8).flatMap { (try? JSONSerialization.jsonObject(with: $0)) as? [String: Any] } ?? [:]
-        return ClawdSnapshot.json(clawdPresentation.sessions(for: id, native: native))
+        var merged = isPlus ? clawdPresentation.sessions(for: id, native: native) : native
+        if id == "gemini" { merged = AntigravityActivity.merge(merged, desktop: agyDesktopSessions) }
+        return ClawdSnapshot.json(merged)
     }
 
     func pollClawdService() {
@@ -73,7 +74,7 @@ extension App {
         if signature != clawdSessionSignature {
             clawdSessionSignature = signature
             for id in previousCharacters.union(clawdPresentation.characters) where id == "current" || characterIds.contains(id) {
-                let text = ClawdSnapshot.json(clawdPresentation.sessions(for: id, native: nativeSessions(id)))
+                let text = mergedClawdSessions(id, ClawdSnapshot.json(nativeSessions(id)))
                 if !pauseRealEvents { js("setSessions(\(quote(id)), \(text))") }
                 noteSessions(id, text)
             }

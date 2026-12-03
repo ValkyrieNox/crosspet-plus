@@ -13,7 +13,7 @@ html, body { margin: 0; background: transparent; overflow: hidden; -webkit-user-
 #fit { transform-origin: 0 0; }   /* 网页实际拿到的大小和画布对不上时整体等比缩放（见 refit） */
 #wrap > * { flex-shrink: 0; }
 /* 底栏最小高度按 max(1, k)：字比人小时不缩，人物不往下掉 */
-#foot { min-height: calc(62px * max(1, var(--k))); flex-shrink: 0; display: flex; flex-direction: column; align-items: center; }
+#foot { min-height: calc((62px + var(--quota-extra, 0px)) * max(1, var(--k))); flex-shrink: 0; display: flex; flex-direction: column; align-items: center; }
 #bubble { position: relative; z-index: 3; margin-bottom: calc(-10px * var(--k)); max-width: calc(228px * var(--k)); min-height: calc(18px * var(--k));
   margin-top: calc(4px * var(--k)); padding: calc(5px * var(--k)) calc(11px * var(--k)); border-radius: calc(12px * var(--k));
   background: rgba(255,255,255,.95); border: calc(1.5px * var(--k)) solid var(--accent, #e0b48a); color: #4a2418;
@@ -110,6 +110,7 @@ html.no-name #caption { display: none; }
 #quota .notice { color: #6b4a3a; font-weight: 600; }   /* 重置提醒那一行：不跟着额度紧张变红 */
 /* 额度条样式（quota-bars.js）：每个额度一行——名字、条、剩余百分比、重置时间；条按剩余分三档变色 */
 #quota.bars:not(:empty) { display: grid; grid-template-columns: auto 1fr auto auto; align-items: center; text-align: left; min-width: calc(170px * var(--k)); }
+#quota.bars.expanded { row-gap: calc(3px * var(--k)); }
 #quota .qbar { display: contents; white-space: nowrap; }   /* 一行四格：名字、条、百分比、时间，各行对齐成表 */
 #quota.bars > div:not(.qbar) { grid-column: 1 / -1; }   /* 文字行（余额）、重置提醒、峰谷条、备注占满一行 */
 #quota .ql { padding-right: calc(4px * var(--k)); white-space: nowrap; }
@@ -394,6 +395,8 @@ function setShowName(on) { document.documentElement.classList.toggle('no-name', 
 // 把画布尺寸交回外壳去设窗口（窗口 = 画布 × 人物大小）。规则在 text-size.js；锁着时 k = 1，和以前一样
 function setSizes(size, textSize, linked) {
   const L = TextSize.layout(size, TextSize.effectiveText(size, textSize, linked))
+  const extra = quotaFootExtra * Math.max(1, L.k)
+  L.h += extra; L.foot += extra
   document.documentElement.style.setProperty('--k', String(L.k))
   canvasW = L.w; canvasH = L.h
   refit()
@@ -628,7 +631,14 @@ function appendResetNotice(el) {
 // ---- 峰谷时段（peak-hours.js）：额度栏下面画今天的时间条，或者一行文字；按时段换衣服见 checkPeakOutfits ----
 let peakStyle = 'bar', devPeakShift = 0
 const peakNow = () => Date.now() + devPeakShift   // 开发者控制台「峰谷换装」场景会把时间挪到切换点前
-let quotaStyle = 'text'
+let quotaStyle = 'text', quotaFootExtra = 0
+function setQuotaRows(rows) {
+  const extra = Math.max(0, rows - 2) * 16
+  if (extra === quotaFootExtra) return
+  quotaFootExtra = extra
+  document.documentElement.style.setProperty('--quota-extra', extra + 'px')
+  toShell({ quotaLayout: true })
+}
 function setQuotaStyle(s) { quotaStyle = s === 'bars' ? 'bars' : 'text'; renderQuota() }
 function setPeakStyle(s) { peakStyle = ['bar', 'text', 'off'].includes(s) ? s : 'bar'; renderQuota() }
 function appendPeakBar(el) {
@@ -641,7 +651,7 @@ function appendPeakBar(el) {
     if (el.classList.contains('agg')) line.style.gridColumn = '1 / -1'
     el.appendChild(line)
     const k = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--k')) || 1
-    if ($('foot').offsetHeight > 62 * Math.max(1, k) + 0.5) line.remove()   // 底栏高度预算，同下面时间条
+    if ($('foot').offsetHeight > (62 + quotaFootExtra) * Math.max(1, k) + 0.5) line.remove()   // 底栏高度预算，同下面时间条
     return
   }
   const box = document.createElement('div')
@@ -663,7 +673,7 @@ function appendPeakBar(el) {
   el.appendChild(box)
   // 底栏（#foot）有高度预算，超了人物会被顶上去：放不下先去掉刻度，还放不下（合并显示四家、多行额度）就不画
   const k = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--k')) || 1
-  const over = () => $('foot').offsetHeight > 62 * Math.max(1, k) + 0.5
+  const over = () => $('foot').offsetHeight > (62 + quotaFootExtra) * Math.max(1, k) + 0.5
   if (over()) ticks.remove()
   if (over()) box.remove()
 }
@@ -746,11 +756,12 @@ function setQuotaAggregate(on) { quotaAggregate = !!on; renderQuota() }
 function renderQuota() {
   const el = $('quota')
   el.style.gridTemplateColumns = ''
-  if (egg) { el.replaceChildren(); el.className = ''; return }
+  if (egg) { setQuotaRows(0); el.replaceChildren(); el.className = ''; return }
   // 写了 reactTo（代演）的角色，即使没开「合并显示各家额度」，小窗也列出她响应的那几家
   // （不然她自己没有额度，小窗一直是空的）
   const reactTo = manifest?.characters?.[charId]?.reactTo
   if (quotaAggregate || reactTo) {
+    setQuotaRows(0)
     let ids = Object.keys(manifest?.characters || {}).filter(id => !manifest.characters[id].egg)
     if (!quotaAggregate) ids = StandIn.quotaIds(reactTo, charId, ids)
     QuotaAggregate.render(el, QuotaAggregate.rows(quota, charId, ids, id => manifest?.characters?.[id]?.name || id), undefined, quotaStyle)
@@ -760,14 +771,15 @@ function renderQuota() {
   }
   const q = quota[charId]
   const bars = quotaStyle === 'bars' && QuotaBars.of(q, Date.now() / 1000)
+  setQuotaRows(bars ? bars.rows.length : 0)
   if (bars) {
     QuotaBars.render(el, bars)
-    el.className = 'bars'   // 不加 low：快用完的那一行自己变红，整块不变红底
+    el.className = bars.rows.length > 2 ? 'bars expanded' : 'bars'   // 多窗口增加底栏空间和行距
     appendResetNotice(el)
     appendPeakBar(el)
     // 底栏高度预算（同 appendPeakBar）：额度条加上重置提醒、峰谷条还是放不下，就这一次按文字画，人物不被顶上去
     const k = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--k')) || 1
-    if ($('foot').offsetHeight <= 62 * Math.max(1, k) + 0.5) return
+    if ($('foot').offsetHeight <= (62 + quotaFootExtra) * Math.max(1, k) + 0.5) return
   }
   // 多个额度窗口 / 额度池用「｜」隔开，每个占一行，不在半中间折行
   el.replaceChildren(...(q?.text || '').split(/\s*｜\s*/).filter(Boolean).map(t => {

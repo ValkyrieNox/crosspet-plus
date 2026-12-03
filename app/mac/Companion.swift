@@ -149,6 +149,7 @@ final class Companion: NSObject, WKNavigationDelegate {
     /// 她的页面发来的消息：摸头记给主桌宠页面（友谊记账只在那里做）；道别演完了关窗口
     func handleMessage(_ body: Any) {
         guard let d = body as? [String: Any] else { return }
+        if d["quotaLayout"] as? Bool == true, ready, !closed { applySizes(anchor: .feet); return }
         if d["patted"] as? Bool == true { app.js("notePat(\(app.quote(character)))") }
         if d["gone"] as? Bool == true { close() }
     }

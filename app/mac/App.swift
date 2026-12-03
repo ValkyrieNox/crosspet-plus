@@ -17,7 +17,7 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate {
                                       log: { [weak self] in self?.appLog($0) })
     var followEventGeneration: UInt64 = 0
     var ready = false {
-        didSet { if ready != oldValue { followEventGeneration &+= 1 } }
+        didSet { if ready != oldValue { followEventGeneration &+= 1; agyActivitySignature = "" } }
     }
     var currentId: String? {
         didSet { followEventGeneration &+= 1 }   // 同 id 的手动选择也要让旧事件答复失效。
@@ -65,6 +65,13 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate {
     var codexNote = ""                       // 从没问到过时的原因，设置里那个开关下面显示
     var lastGptQuota = "还没读过"
     var lastAgyNote = "还没查过"   // 最近一次找 Antigravity 服务的结果（反馈「额度不对」用）
+    var agyActivityAt = Date.distantPast
+    var agyActivityInFlight = false
+    var agyActivityPort: (pid: Int32, port: Int)?
+    var agyDesktopSessions: [String: Any] = [:]
+    var agyActivitySource: String?
+    var agyActivitySignature = ""
+    lazy var agyActivitySession = URLSession(configuration: .ephemeral, delegate: LocalhostTrust(), delegateQueue: nil)
 
     // Gemini 额度 用的
     var agySession: URLSession?

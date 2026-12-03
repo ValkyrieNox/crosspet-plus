@@ -3,7 +3,10 @@
 # 样本在 tests/fixtures/antigravity/（只留模型名和额度字段）
 set -eu
 cd "$(dirname "$0")/.."
-BIN=build/CrossPet.app/Contents/MacOS/CrossPet
+BIN=${CROSSPET_MAC_BIN:-build/CrossPet.app/Contents/MacOS/CrossPet}
+mkdir -p work/antigravity-quota
+swiftc app/mac/AntigravityServer.swift tests/antigravity_server.swift -o work/antigravity-quota/server-tests
+work/antigravity-quota/server-tests
 F=tests/fixtures/antigravity
 fail=0
 check() {   # 名字 样本 期望（Python 表达式，q 是结果）

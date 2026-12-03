@@ -156,7 +156,7 @@ namespace CrossPet
                 await web.EnsureCoreWebView2Async(env);
                 var core = web.CoreWebView2;
                 Map(core);
-                core.NavigationStarting += (_, a) => { if (!a.Cancel) { ++followEventGeneration; ready = false; pageGathering = false; } };   // 页面重载：集合的记录跟着丢了
+                core.NavigationStarting += (_, a) => { if (!a.Cancel) { ++followEventGeneration; ready = false; agyActivitySignature = null; pageGathering = false; } };   // 页面重载：集合的记录跟着丢了
                 core.Settings.AreDefaultContextMenusEnabled = false;
                 core.Settings.AreDevToolsEnabled = false;
                 core.Settings.IsZoomControlEnabled = false;
@@ -205,6 +205,7 @@ namespace CrossPet
                     try
                     {
                         if (!(Store.Json.DeserializeObject(a.WebMessageAsJson) is Dictionary<string, object> m)) return;
+                        if (m.TryGetValue("quotaLayout", out var quotaLayout) && quotaLayout is bool resizeQuota && resizeQuota) { ApplySizes(); return; }
                         if (HandlePointer(m)) return;
                         HandleCompanionMessage(m);   // 多桌宠：companions / companionLeave / companionCall / eggAllowed / friendship
                         // 「新功能」卡片点了「去看看」：打开设置停在「新功能」页

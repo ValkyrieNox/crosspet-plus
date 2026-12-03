@@ -48,7 +48,7 @@ function makePage() {
   class El {
     constructor(tag, id) {
       this.tagName = String(tag).toUpperCase(); this.id = id || ''; this.classList = new ClassList()
-      this.style = { setProperty() {}, getPropertyValue() { return '' } }
+      this.style = { setProperty() {}, removeProperty() {}, getPropertyValue() { return '' } }
       this.children = []; this.parentNode = null; this._text = ''; this._html = ''; this._src = ''; this.attrs = {}
       this.complete = true; this.onload = null; this.dataset = {}
     }
@@ -95,7 +95,7 @@ function makePage() {
     static now() { return clk.now() }
   }
   const ctx = {
-    Date: FakeDate, console,
+    Date: FakeDate, console, innerWidth: 260, innerHeight: 362,
     setTimeout: clk.setTimeout, clearTimeout: clk.clear, setInterval: clk.setInterval, clearInterval: clk.clear,
     requestAnimationFrame: cb => clk.setTimeout(() => cb(clk.now()), 16), performance: { now: () => clk.now() },
     document, Image: class { set src(v) {} }, MutationObserver: class { observe() {} },
@@ -163,6 +163,32 @@ async function fresh() {
 function assert(c, msg) { if (!c) throw Error(msg) }
 
 const cases = [
+  ['antigravity_desktop_activity_wakes_sleeping_companion_and_stops_cleanly', async e => {
+    const m = manifest()
+    m.characters.gemini = { name: 'Gemini', poses: frames('gemini', POSES) }
+    e.run(`init(${JSON.stringify(m)});setRole('companion',{character:'gemini',client:'antigravity'});setCharacter('gemini',true)`)
+    await e.advance(1000)
+    e.run(`setPose('sleeping',true);applyCharState('gemini',{character:'gemini',client:'antigravity',pose:'thinking',event:'PreInvocation',ts:Date.now()/1000,_crosspetPlus:'antigravity-desktop:123'})`)
+    await e.advance(3000)
+    assert(e.state().pose === 'thinking', 'running desktop task wakes the cat')
+    e.run(`applyCharState('gemini',{character:'gemini',client:'antigravity',pose:'idle',event:'Stop',ts:Date.now()/1000,_crosspetPlus:'antigravity-desktop:123'})`)
+    await e.advance(3000)
+    assert(e.state().pose === 'idle', 'desktop task completion returns to idle')
+    e.run(`clearClawdState('gemini','antigravity','antigravity-desktop:123',false)`)
+    assert(e.run(`charState.gemini === undefined`), 'desktop observer cleanup removes its own state')
+  }],
+  ['quota_rows_expand_canvas_without_changing_pet_size', async e => {
+    e.run('setQuotaRows(4)')
+    const expanded = e.run('JSON.parse(setSizes(1,1,true))')
+    assert(expanded.w === 260 && expanded.h === 394 && expanded.foot === 94, 'four rows reserve extra footer height')
+    const count = e.msgs().filter(m => m.quotaLayout).length
+    assert(count === 1, 'request native resize once')
+    e.run('setQuotaRows(4)')
+    assert(e.msgs().filter(m => m.quotaLayout).length === count, 'stable quota does not repeatedly resize')
+    e.run('setQuotaRows(2)')
+    const restored = e.run('JSON.parse(setSizes(1,1,true))')
+    assert(restored.h === 362 && restored.foot === 62, 'fewer rows restore the original footer')
+  }],
   ['missing_command_metadata_never_renders_an_empty_running_terminal', async e => {
     e.run(`hook('gpt','running','PreToolUse',{commandName:'curl',commandPreview:{label:'curl',status:'running',callId:'c1'}})`)
     await e.advance(3000)
@@ -433,6 +459,17 @@ async function onceOnlyRound(e) {
 const friendStore = e => { const s = e.run(`localStorage.getItem('crosspet-friendship')`); return s ? JSON.parse(s) : {} }
 const friendRows = e => e.msgs().filter(m => 'friendship' in m).map(m => m.friendship).slice(-1)[0]
 const multiCases = [
+  ['antigravity_observer_keeps_legacy_gemini_client_routing', async e => {
+    const m = manifest()
+    m.characters.gemini = { name: 'Gemini', poses: frames('gemini', POSES) }
+    e.run(`init(${JSON.stringify(m)})`)
+    await multiOn(e, 'gemini', `setSessions('gemini',{})`)
+    e.run(`applyClientState('gemini','antigravity',{character:'gemini',client:'antigravity',pose:'idle',event:'Stop',ts:Date.now()/1000,_crosspetPlus:'antigravity-desktop:123'})`)
+    // The native host resolves legacy character hooks to their client before forwarding.
+    e.run(`hook('gemini','reading','PreToolUse');applyClientState('gemini','gemini',{character:'gemini',client:'gemini',pose:'reading',event:'PreToolUse',ts:Date.now()/1000})`)
+    await e.advance(3000)
+    assert(e.state().pose === 'reading', 'desktop observer must not swallow legacy Gemini work')
+  }],
   ['companion_does_no_once_only', async e => {
     const m = manifest()
     m.characters.gpt.lines.greet_morning = ['早上好']

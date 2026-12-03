@@ -10,8 +10,11 @@ static class Program
     static int fails;
     static void Check(string name, bool ok) { Console.WriteLine((ok ? "PASS " : "FAIL ") + name); if (!ok) fails++; }
 
-    static int Main()
+    static int Main(string[] args)
     {
+        if (ProcessEnvironmentChecks.RunFixtureIfRequested(args)) return 0;
+        ProcessEnvironmentChecks.Run(Check);
+        AntigravityActivityChecks.Run(Check);
         var root = Path.Combine(Path.GetTempPath(), "crosspet-sprite-test", "characters");
         string file, mime;
 

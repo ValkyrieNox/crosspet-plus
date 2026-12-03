@@ -120,6 +120,7 @@ namespace CrossPet
                 }
             if (latestActive.id != null) _ = FollowEvent(latestActive.id);
             PollClawdService();
+            PollAntigravityActivity();
             PollClientStates();   // 多桌宠：按客户端的状态（开关关着、没在集合时直接返回，不读 @ 文件）
             ApplyLayer();
             UpdateDock();

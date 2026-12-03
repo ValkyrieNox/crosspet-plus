@@ -26,14 +26,14 @@ test('有 bars、只有一个池：每个窗口一行', () => {
   assert.equal(r.note, null)
 })
 
-test('Gemini 有几个池：每个池只画一条（和文字样式一样按 pickBar 挑），不是每个窗口一条', () => {
+test('Gemini 多个额度池保留所有窗口，包括 Gemini 和 Claude/GPT 各自的 5小时与本周', () => {
   const H = 3600, D = 86400
   const bars = [
     { label: 'Gemini 5小时', left: 1, reset: now + 5 * H, group: 'Gemini' }, { label: 'Gemini 本周', left: 0.99, reset: now + 3 * D, group: 'Gemini' },
     { label: 'Argon 本周', left: 0.46, reset: now + 4 * D, group: 'Argon' },
     { label: 'Claude/GPT 5小时', left: 1, reset: now + 5 * H, group: 'Claude/GPT' }, { label: 'Claude/GPT 本周', left: 1, reset: now + 6 * D, group: 'Claude/GPT' }]
   const r = B.of({ text: 'x', bars }, now)
-  assert.deepStrictEqual(r.rows.map(x => [x.label, x.pct]), [['Gemini 本周', 99], ['Argon 本周', 46], ['Claude/GPT 本周', 100]])
+  assert.deepStrictEqual(r.rows.map(x => [x.label, x.pct]), [['Gemini 5小时', 100], ['Gemini 本周', 99], ['Argon 本周', 46], ['Claude/GPT 5小时', 100], ['Claude/GPT 本周', 100]])
 })
 
 test('剩余 10% 算快用完（红），过了重置时间算满、不写时间', () => {

@@ -61,18 +61,19 @@ extension App {
 
     // MARK: Gemini 额度（可选，默认关）
     // Antigravity 在本机跑着一个后台服务（language_server），它自己的界面就是向它要额度的。
-    // 这里做同样的事：从它的启动参数里取本机接口的防伪令牌（每次启动随机生成、只在本机有效，不是账号凭据），
+    // 这里做同样的事：从它的启动参数或进程环境里取本机接口的防伪令牌（每次启动随机生成、只在本机有效，不是账号凭据），
     // 只调「用户状态」接口、只取额度数字；令牌只在内存里用，不存盘、不外传。Antigravity 没开就不显示。
 
     func refreshAntigravityQuota() {
         guard ready, defaults.bool(forKey: "agyQuota") else { return }
+        let cachedPort = agyPort
         DispatchQueue.global(qos: .utility).async { [weak self] in
             guard let self else { return }
             guard let (pid, token) = self.antigravityServer() else {
                 DispatchQueue.main.async { self.quotaJS("gemini", "setQuota('gemini', null)"); self.lastAgyNote = "\(Self.clock()) 没找到 Antigravity 的服务进程" }
                 return
             }
-            let ports = self.agyPort?.pid == pid ? [self.agyPort!.port] : self.listeningPorts(pid)
+            let ports = cachedPort.flatMap { $0.pid == pid ? [$0.port] : nil } ?? self.listeningPorts(pid)
             DispatchQueue.main.async { self.lastAgyNote = "\(Self.clock()) 找到服务进程，监听端口 \(ports.count) 个" }
             self.askAntigravity(pid: pid, token: token, ports: ports)
         }
@@ -80,14 +81,14 @@ extension App {
 
     /// 找到 Antigravity 的 language_server 进程，返回 (pid, 令牌)
     func antigravityServer() -> (Int32, String)? {
-        guard let out = run("/bin/ps", ["-axo", "pid=,command="]) else { return nil }
+        guard let out = run("/bin/ps", ["-ww", "-axo", "pid=,command="]) else { return nil }
         for line in out.split(separator: "\n") where line.contains("Antigravity.app/Contents/Resources/bin/language_server") {
             let parts = line.split(separator: " ").map(String.init)
             guard let pid = Int32(parts.first ?? "") else { continue }
-            for (i, a) in parts.enumerated() {
-                if a.hasPrefix("--csrf_token=") { return (pid, String(a.dropFirst("--csrf_token=".count))) }
-                if a == "--csrf_token", i + 1 < parts.count { return (pid, parts[i + 1]) }
-            }
+            if let token = AntigravityServer.csrfToken(command: String(line)) { return (pid, token) }
+            // Read only the matched server's environment. Keep its contents out of logs and files.
+            let environment = run("/bin/ps", ["eww", "-p", "\(pid)", "-o", "command="])
+            if let token = AntigravityServer.csrfToken(command: String(line), environment: environment) { return (pid, token) }
         }
         return nil
     }
@@ -129,13 +130,15 @@ extension App {
                 if method + 1 < Self.agyMethods.count {   // 这个端口换旧接口再问一次
                     self.askAntigravity(pid: pid, token: token, ports: ports, method: method + 1); return
                 }
-                self.agyPort = nil
+                DispatchQueue.main.async { self.agyPort = nil }
                 self.askAntigravity(pid: pid, token: token, ports: Array(ports.dropFirst()))  // 换下一个端口试
                 return
             }
-            self.agyPort = (pid, port)
             guard let json = try? JSONSerialization.data(withJSONObject: q), let arg = String(data: json, encoding: .utf8) else { return }
-            DispatchQueue.main.async { self.quotaJS("gemini", "setQuota('gemini', \(arg))") }
+            DispatchQueue.main.async {
+                self.agyPort = (pid, port)
+                self.quotaJS("gemini", "setQuota('gemini', \(arg))")
+            }
         }.resume()
     }
 

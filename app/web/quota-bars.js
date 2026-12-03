@@ -24,17 +24,9 @@
     return { kind: 'bar', label, pct, level: level(pct), when: b.reset ? shortWhen(b.reset, nowSec) : null }
   }
 
-  // 有几个池（Antigravity：Gemini / Argon / Claude/GPT）时每个池只画一条，和文字样式一样按 pickBar 挑；只有一个池时每个窗口一条
+  // 每个额度窗口保留一条，包括 Antigravity 各个模型池的短期和周额度。
   function fromBars(bars, nowSec) {
-    const groups = []
-    for (const b of bars) {
-      const g = b.group || ''
-      let e = groups.find(x => x.g === g)
-      if (!e) groups.push(e = { g, list: [] })
-      e.list.push(b)
-    }
-    if (groups.length < 2) return bars.map(b => barRow(b, b.label, nowSec))
-    return groups.map(e => { const b = QA.pickBar(e.list, e.g); return barRow(b, b.label, nowSec) })
+    return bars.map(b => barRow(b, b.label, nowSec))
   }
 
   const SEG = /^(.+?) 剩余 (\d+)%(?: · (\S+) 重置)?(.*)$/

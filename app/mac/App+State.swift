@@ -10,6 +10,7 @@ extension App {
     func pollStates() {
         guard ready else { return }
         pollClawdService()
+        pollAntigravityActivity()
         var latestActive: (id: String?, ts: Double) = (nil, 0)
         // current：多模型宿主（WorkBuddy）里没有对应角色的模型，由当前角色来演；它只有状态，没有额度
         for id in characterIds + ["current"] {

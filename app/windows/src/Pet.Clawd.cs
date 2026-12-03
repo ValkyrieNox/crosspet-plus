@@ -83,7 +83,7 @@ namespace CrossPet
                     }
                     merged[pair.Key] = pair.Value;
                 }
-            return merged;
+            return id == "gemini" ? AntigravityActivity.Merge(merged, agyDesktopSessions) : merged;
         }
 
         void PushClawdSessions(IEnumerable<string> ids)
