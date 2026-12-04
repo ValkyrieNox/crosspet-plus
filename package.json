@@ -17,7 +17,7 @@
     "build:mac:dir": "node scripts/build-macos.cjs --dir",
     "test:mac:bridge": "sh tests/macos_plus_bridge.sh",
     "test:mac:activity": "sh tests/antigravity_activity_probe.sh",
-    "test:plus": "node --test tests/crosspet_service.test.js tests/macos_plus_build.test.js tests/macos_plus_update.test.js tests/crosspet_bridge_cleanup.test.js tests/terminal_command.test.js tests/macos_tray_assets.test.js tests/quota_bars.test.js tests/quota_aggregate.test.js",
+    "test:plus": "node --test tests/crosspet_service.test.js tests/macos_plus_build.test.js tests/macos_plus_update.test.js tests/windows_plus_update.test.js tests/crosspet_bridge_cleanup.test.js tests/terminal_command.test.js tests/macos_tray_assets.test.js tests/quota_bars.test.js tests/quota_aggregate.test.js",
     "audit:original": "python3 scripts/audit-crosspet-original.py",
     "build:mac:upstream": "bash app/build.sh"
   },
