@@ -6,6 +6,8 @@
 
 ![CrossPet 角色](docs/images/characters.webp)
 
+原生桌宠基于 CrossPet 1.4.1，包含迷你小帮手、豆包角色、群星 GPT 皮肤，以及 OpenCode、TRAE 和 CC GUI 的原生接入。原版功能详见 [CrossPet 上游说明](README-CROSSPET-UPSTREAM.md)。
+
 ## 功能来源
 
 | 功能 | 使用的实现 |
@@ -63,7 +65,7 @@ Apple 芯片产物为 `build/macos-arm64/CrossPet.app` 和 `build/CrossPet-Plus-
 
 Mac Plus 支持任务与会话面板、审批与等待、本机开发工具接入、SSH 连接，以及主任务和子代理的桌宠动作。已有独立 Clawd 必须先退出，避免共用配置和单实例锁冲突；不会自动关闭其他应用。原生外观配置首次从原版导入，后台沿用既有 Clawd 配置；已有且启用的集成会按 Clawd 原有逻辑同步。
 
-Mac Plus 更新只识别本仓库对应架构的组合包，当前通过发布页手动更新，避免被上游原版覆盖。构建使用本机临时签名，未做 Apple Developer ID 公证。详见 [Mac Plus 说明](docs/macos-plus.md)。没有增强版 Linux GUI 构建。
+Mac Plus 支持一键更新，使用本仓库发布的对应架构组合包。构建使用本机临时签名，未做 Apple Developer ID 公证。详见 [Mac Plus 说明](docs/macos-plus.md)。没有增强版 Linux GUI 构建。
 
 ## 来源与授权
 

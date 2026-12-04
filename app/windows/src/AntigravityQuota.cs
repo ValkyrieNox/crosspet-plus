@@ -14,7 +14,8 @@ namespace CrossPet
 {
     /// <summary>
     /// Gemini 额度（可选，默认关）：和 macOS 版一样，向本机正在运行的 Antigravity 后台服务（language_server）问一次额度——
-    /// Antigravity 自己的界面就是这样拿额度的。令牌从它的启动参数或进程环境里取（每次启动随机生成、只在本机有效，不是账号凭据），
+    /// 2.34 起优先读 %USERPROFILE%\.gemini\antigravity\daemon\hub_&lt;端口&gt;.json。
+    /// 旧版兼容启动参数和进程环境。额度和桌面活动使用同一个本机服务。
     /// 只在内存里用，只发给 127.0.0.1；只信任本机的自签名证书。Antigravity 没开就不显示。
     /// </summary>
     static partial class AntigravityQuota
@@ -26,10 +27,11 @@ namespace CrossPet
         }) { Timeout = TimeSpan.FromSeconds(5) };
         static readonly object cacheLock = new object();
         static int cachedPid, cachedPort;
-        static (int pid, string token)? activityServer;
+        static (int pid, string token, int? port)? activityServer;
 
-        static List<int> Ports(int pid)
+        static List<int> Ports(int pid, int? port)
         {
+            if (port is int knownPort) return new List<int> { knownPort };
             lock (cacheLock)
                 if (cachedPid == pid && cachedPort > 0) return new List<int> { cachedPort };
             return ListeningPorts(pid);
@@ -44,19 +46,20 @@ namespace CrossPet
 
         public static async Task<Dictionary<string, object>> Read()
         {
-            var server = FindServer();
-            if (server == null) { LastNote = $"{DateTime.Now:MM-dd HH:mm} 没找到 Antigravity 的服务进程"; return null; }
-            var (pid, token) = server.Value;
-            var ports = Ports(pid);
-            LastNote = $"{DateTime.Now:MM-dd HH:mm} 找到服务进程，监听端口 {ports.Count} 个";
+            var hub = FindHub();
+            var server = hub ?? FindServer();
+            if (server == null) { LastNote = $"{DateTime.Now:MM-dd HH:mm} 没找到 Antigravity 的服务进程（daemon 文件、启动参数和进程环境均未提供令牌）"; return null; }
+            var (pid, token, port) = server.Value;
+            var ports = Ports(pid, port);
+            LastNote = $"{DateTime.Now:MM-dd HH:mm} 找到服务进程（令牌来自{(hub != null ? "daemon 文件" : "启动参数或进程环境")}），端口 {ports.Count} 个";
             // 每个端口先问「额度汇总」（和 Antigravity 的「View Usage」同一份数据，刚对话完就更新），旧版没有这个接口时退回「用户状态」
             // （里面的额度是缓存，会慢几分钟；2026-10-14 实测 View Usage 已经 98%，用户状态里还是 100%）。和 macOS 版 askAntigravity 一致
-            foreach (var port in ports)
+            foreach (var candidatePort in ports)
             foreach (var method in new[] { "RetrieveUserQuotaSummary", "GetUserStatus" })
             {
                 try
                 {
-                    var req = new HttpRequestMessage(HttpMethod.Post, $"https://127.0.0.1:{port}/exa.language_server_pb.LanguageServerService/{method}")
+                    var req = new HttpRequestMessage(HttpMethod.Post, $"https://127.0.0.1:{candidatePort}/exa.language_server_pb.LanguageServerService/{method}")
                     {
                         Content = new StringContent("{\"metadata\":{\"ideName\":\"antigravity\",\"extensionName\":\"antigravity\",\"locale\":\"en\"}}", Encoding.UTF8, "application/json"),
                     };
@@ -65,7 +68,7 @@ namespace CrossPet
                     if (res.StatusCode != HttpStatusCode.OK) continue;
                     var q = Parse(Store.Json.DeserializeObject(await res.Content.ReadAsStringAsync()));
                     if (q == null) continue;
-                    CachePort(pid, port);
+                    CachePort(pid, candidatePort);
                     return q;
                 }
                 catch { }
@@ -76,24 +79,24 @@ namespace CrossPet
 
         internal static async Task<(int pid, Dictionary<string, object> sessions)?> ReadActivity()
         {
-            (int pid, string token)? server;
+            (int pid, string token, int? port)? server;
             lock (cacheLock) server = activityServer;
             if (server.HasValue)
             {
                 try { using (var process = Process.GetProcessById(server.Value.pid)) { if (process.HasExited) server = null; } }
                 catch { server = null; }
             }
-            if (!server.HasValue) server = FindServer();
+            if (!server.HasValue) server = FindHub() ?? FindServer();
             lock (cacheLock) activityServer = server;
             if (!server.HasValue) return null;
-            var (pid, token) = server.Value;
-            foreach (var port in Ports(pid))
+            var (pid, token, port) = server.Value;
+            foreach (var candidatePort in Ports(pid, port))
             {
                 try
                 {
                     using (var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(2)))
                     using (var request = new HttpRequestMessage(HttpMethod.Post,
-                        $"https://127.0.0.1:{port}/exa.language_server_pb.LanguageServerService/GetAllCascadeTrajectories"))
+                        $"https://127.0.0.1:{candidatePort}/exa.language_server_pb.LanguageServerService/GetAllCascadeTrajectories"))
                     {
                         request.Content = new StringContent("{}", Encoding.UTF8, "application/json");
                         request.Headers.Add("X-Codeium-Csrf-Token", token);
@@ -105,7 +108,7 @@ namespace CrossPet
                             var rows = AntigravityActivity.Sessions(Store.Json.DeserializeObject(text),
                                 DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() / 1000.0);
                             if (rows == null) continue;
-                            CachePort(pid, port);
+                            CachePort(pid, candidatePort);
                             return (pid, rows);
                         }
                     }
@@ -117,8 +120,28 @@ namespace CrossPet
             return null;
         }
 
-        /// <summary>找到 Antigravity 的 language_server 进程，返回 (pid, 令牌)</summary>
-        static (int, string)? FindServer()
+        /// <summary>新版：读 daemon\hub_*.json，只认进程还活着的、取最新改过的（挑法在 PickHub）</summary>
+        static (int pid, string token, int? port)? FindHub()
+        {
+            try
+            {
+                var dir = System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".gemini", "antigravity", "daemon");
+                if (!System.IO.Directory.Exists(dir)) return null;
+                var files = new List<(object, DateTime)>();
+                foreach (var f in System.IO.Directory.GetFiles(dir, "hub_*.json"))
+                {
+                    try { files.Add((Store.Json.DeserializeObject(System.IO.File.ReadAllText(f)), System.IO.File.GetLastWriteTimeUtc(f))); } catch { }
+                }
+                return PickHub(files, pid =>
+                {
+                    try { using (var p = System.Diagnostics.Process.GetProcessById(pid)) return !p.HasExited; } catch { return false; }
+                });
+            }
+            catch (Exception e) { Store.Log("读取 Antigravity daemon 文件失败: " + e.Message); return null; }
+        }
+
+        /// <summary>旧版：找到 Antigravity 的 language_server 进程，从启动参数 --csrf_token 里取令牌，返回 (pid, 令牌)</summary>
+        static (int pid, string token, int? port)? FindServer()
         {
             try
             {
@@ -129,7 +152,7 @@ namespace CrossPet
                         var cmd = p["CommandLine"] as string ?? "";
                         if (path.IndexOf("antigravity", StringComparison.OrdinalIgnoreCase) < 0) continue;
                         var token = Arg(cmd, "--csrf_token") ?? ProcessEnvironment.ReadVariable(Convert.ToInt32(p["ProcessId"]), "ANTIGRAVITY_SERVER_CSRF_TOKEN");
-                        if (token != null) return (Convert.ToInt32(p["ProcessId"]), token);
+                        if (token != null) return (Convert.ToInt32(p["ProcessId"]), token, null);
                     }
             }
             catch (Exception e) { Store.Log("查找 Antigravity 后台服务失败: " + e.Message); }

@@ -115,6 +115,7 @@ extension App {
         let skins = defaults.dictionary(forKey: "skins") as? [String: String] ?? [:]
         Ledger.append(switchesURL, ["from": currentId ?? "", "to": id, "skin": skins[id] ?? "", "why": why, "via": via])
         if id != currentId { appLog("换角色 \(currentId ?? "-") → \(id)（\(why)\(via.isEmpty ? "" : " " + via)）") }
+        if id != currentId, notebookOwner == "main" { closeNotebook() }   // 换了角色：她的小本子收起
         currentId = id
         defaults.set(id, forKey: "character")   // 重启后恢复（didFinish 里）；Windows 的 SwitchTo 也是这么记的
         if dock != nil, !dockOut { DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [weak self] in self?.applyDock() } }   // 换了角色，切口位置跟着变
@@ -130,6 +131,8 @@ extension App {
         if bundle.hasPrefix("com.workbuddy.") { return "workbuddy" }
         if bundle == "dev.zcode.app" { return "zcode" }
         if bundle == "com.todesktop.230313mzl4w4u92" { return "cursor" }
+        if bundle == "cn.trae.app" { return "trae" }   // TRAE 国内版
+        if bundle == "com.zhukunpenglinyutong.ccgui" { return "ccgui" }
         return nil
     }
 
@@ -146,7 +149,7 @@ extension App {
         guard let c = obj["character"] as? String, characterIds.contains(c) else { return id }   // 认不出的模型（写的 null）：不换人
         return c
     }
-    static let hostDefaults = ["zcode": "glm", "qwen": "qwen"]
+    static let hostDefaults = ["zcode": "glm", "qwen": "qwen", "trae": "doubao"]
 
     // 菜单和控制台都能直接 reload；统一在导航开始时撤销旧页面上的异步选择。
     // didFinish 仍按原流程恢复角色、清空 stamps 并重新跟随前台，不改 pendingSwitch 的调度。
@@ -176,7 +179,7 @@ extension App {
         guard id != currentId, characterIds.contains(id) else { return }
         let work = DispatchWorkItem { [weak self] in
             guard NSWorkspace.shared.frontmostApplication?.bundleIdentifier == bundle else { return }
-            // 开关开着时先问 FollowPolicy.foregroundTarget（固定了主桌宠、她已经有一只站着：不换）；关着时照旧直接换
+            // 开关开着时先问 FollowPolicy.foregroundTarget（固定了主桌宠、主桌宠的角色最近有会话：不换）；关着时照旧直接换
             self?.followForeground(id, why: "front", via: bundle) { NSWorkspace.shared.frontmostApplication?.bundleIdentifier == bundle }
         }
         pendingSwitch = work

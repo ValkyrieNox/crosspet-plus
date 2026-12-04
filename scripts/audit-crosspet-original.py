@@ -26,11 +26,13 @@ ADAPTERS = {
 # User-requested command previews, Antigravity compatibility and quota layout
 # adaptations are pinned as complete files. Further edits still fail the audit.
 APPROVED_SOURCE_BLOBS = {
-    "app/windows/src/Pet.Companions.cs": "f59828f62ed7bb176348f33e56877f1cda089d16",
-    "app/windows/src/Companion.cs": "da1fbbdf7c248ceadf6fe42b58b185e538048edb",
-    "app/windows/src/AntigravityQuota.cs": "519af4c9d6aaec79b23f2fb31463ed24c596877e",
+    "app/windows/src/Pet.Companions.cs": "3d2accc672536e02b36e15b14f63d03ace271dc0",
+    "app/windows/src/Pet.Settings.cs": "7cc277c4b2c78ad2e704bb22df20ebf2e47353f0",
+    "app/windows/src/Companion.cs": "09193e56b8cb8f89b92e290f408e52eb8f56a968",
+    "app/windows/src/AntigravityQuota.cs": "834a78da2d872308bd35984097d753cf899b5f73",
     "app/web/quota-bars.js": "0b285175c4db4d2d5c8cab87fa699ae56e4636d5",
-    "app/web/index.html": "a2a17dbc29e3b31f1f5703fc945e556379b442e0",
+    "app/web/index.html": "338f6767512b36da77c7ffff7e1748267738d713",
+    "app/web/settings.html": "01a720bc652de8892c4dad5267a0dfab6de0a1cb",
     "app/web/effects.js": "e1b6de428a6f57bc35fd2c73e0e62d93e51e22bb",
 }
 

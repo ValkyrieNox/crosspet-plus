@@ -17,8 +17,12 @@ extension App {
         ("zcode", "ZCode（智谱）", "按会话的模型换角色"),
         ("hermes", "Hermes Agent", "按当前模型换角色；新开的会话生效"),
         ("cursor", "Cursor", "按当前模型换角色；认不出的模型由当前角色来演"),
+        ("ccgui", "CC GUI", "一次接入所有 CLI；按当前模型换角色；完全退出再打开 CC GUI 生效"),
         ("qwen", "Qwen Code（阿里）", "按当前模型换角色；新开的会话生效"),
+        ("kimi", "Kimi Code（月之暗面）", "按会话的模型换角色；新开的会话生效。Kimi 客户端没有接口，切到它时换成 Kimi"),
         ("grok", "Grok Build（xAI）", "新开的会话生效；新文件夹第一次用要在 Grok 里 /hooks-trust 信任一次"),
+        ("opencode", "OpenCode V2", "按当前模型换角色；重开或重载插件后生效"),
+        ("trae", "TRAE（字节）", "默认由豆包来演；还要在 TRAE 设置 → Hooks 里打开「已配置的 Hooks」"),
     ]
     var integrateScript: URL? {
         let url = Bundle.main.resourceURL!.appendingPathComponent("tools/integrate.py")
@@ -63,7 +67,7 @@ extension App {
     // 钩子 / 插件每收到一条事件就在状态目录写 seen-<名字>（时间戳）。状态目录 /tmp 重启会清空，所以桌宠把读到的最新时间存进设置。
     // 设置里据此标出「接上了但从没收到过消息」，反馈里也带着
     static let seenKeys = ["claude-hooks": "claude", "claude-mod": "claude-mod", "codex": "gpt", "deepseek": "deepseek", "gemini": "gemini",
-                           "antigravity": "antigravity", "workbuddy": "workbuddy", "zcode": "zcode", "hermes": "hermes", "qwen": "qwen", "cursor": "cursor", "grok": "grok"]
+                           "antigravity": "antigravity", "workbuddy": "workbuddy", "zcode": "zcode", "hermes": "hermes", "qwen": "qwen", "kimi": "kimi", "cursor": "cursor", "grok": "grok", "opencode": "opencode", "trae": "trae", "ccgui": "ccgui"]
     var lastSeen: [String: Double] {
         get { (defaults.dictionary(forKey: "seen") as? [String: Double]) ?? [:] }
         set { defaults.set(newValue, forKey: "seen") }
@@ -72,7 +76,7 @@ extension App {
         var seen = lastSeen, changed = false
         for key in Set(Self.seenKeys.values) {
             guard let text = try? String(contentsOf: stateDir.appendingPathComponent("seen-\(key)"), encoding: .utf8),
-                  let ts = Double(text.trimmingCharacters(in: .whitespacesAndNewlines)), ts > (seen[key] ?? 0) else { continue }
+                  let ts = Double(text.trimmingCharacters(in: CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: "\"")))), ts > (seen[key] ?? 0) else { continue }   // 旧增强版 mod 写成了带引号的字符串（#44）
             seen[key] = ts; changed = true
         }
         if changed { lastSeen = seen; if settingsWeb != nil { pushSettings() } }
@@ -182,6 +186,12 @@ extension App {
                 defaults.set(value as? Bool ?? true, forKey: "textLinked"); applySizes()
             case "showName":
                 let on = value as? Bool ?? true; defaults.set(on, forKey: "showName"); js("setShowName(\(on))")
+            case "showMinis":
+                let on = value as? Bool ?? true; defaults.set(on, forKey: "showMinis"); js("setShowMinis(\(on))")
+            case "agyQuotaMode":
+                if let s = value as? String, ["week", "cg"].contains(s) { defaults.set(s, forKey: "agyQuotaMode"); js("setAgyQuotaMode(\(quote(s)))") }
+            case "minisFrom":
+                if let s = value as? String, ["own", "all"].contains(s) { defaults.set(s, forKey: "minisFrom"); js("setMinisFrom(\(quote(s)))") }
             case "aura":
                 if let mode = value as? String, ["auto", "on", "off"].contains(mode) { defaults.set(mode, forKey: "auraMode"); js("setAuraMode(\(quote(mode)))") }
             case "followApps":
@@ -204,6 +214,10 @@ extension App {
             case "noSleep":
                 let on = value as? Bool ?? false
                 defaults.set(on, forKey: "noSleep"); js("setNeverSleep(\(on))")
+            case "sitRemind", "waterRemind":
+                defaults.set(value as? Bool ?? false, forKey: key); js(breakRemindersJS)
+            case "sitEvery", "waterEvery":
+                if let n = (value as? NSNumber)?.intValue, Self.breakChoices.contains(n) { defaults.set(n, forKey: key); js(breakRemindersJS) }
             case "quotaAggregate":
                 let on = value as? Bool ?? false
                 defaults.set(on, forKey: "quotaAggregate"); js("setQuotaAggregate(\(on))")

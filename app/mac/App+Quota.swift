@@ -61,34 +61,58 @@ extension App {
 
     // MARK: Gemini 额度（可选，默认关）
     // Antigravity 在本机跑着一个后台服务（language_server），它自己的界面就是向它要额度的。
-    // 这里做同样的事：从它的启动参数或进程环境里取本机接口的防伪令牌（每次启动随机生成、只在本机有效，不是账号凭据），
-    // 只调「用户状态」接口、只取额度数字；令牌只在内存里用，不存盘、不外传。Antigravity 没开就不显示。
+    // 额度和桌面活动使用同一个本机服务。2.34 起先查 daemon/hub_*.json，再兼容启动参数和进程环境。
+    // 令牌只在内存里使用，只发给本机服务。
 
     func refreshAntigravityQuota() {
         guard ready, defaults.bool(forKey: "agyQuota") else { return }
         let cachedPort = agyPort
         DispatchQueue.global(qos: .utility).async { [weak self] in
             guard let self else { return }
-            guard let (pid, token) = self.antigravityServer() else {
-                DispatchQueue.main.async { self.quotaJS("gemini", "setQuota('gemini', null)"); self.lastAgyNote = "\(Self.clock()) 没找到 Antigravity 的服务进程" }
+            guard let (pid, token, port, source) = self.antigravityServer() else {
+                DispatchQueue.main.async { self.pushAgyStale(); self.lastAgyNote = "\(Self.clock()) 没找到 Antigravity 的服务进程（daemon/hub_*.json、启动参数和进程环境均未提供令牌）" }
                 return
             }
-            let ports = cachedPort.flatMap { $0.pid == pid ? [$0.port] : nil } ?? self.listeningPorts(pid)
-            DispatchQueue.main.async { self.lastAgyNote = "\(Self.clock()) 找到服务进程，监听端口 \(ports.count) 个" }
+            let ports = port.map { [$0] } ?? cachedPort.flatMap { $0.pid == pid ? [$0.port] : nil } ?? self.listeningPorts(pid)
+            DispatchQueue.main.async { self.lastAgyNote = "\(Self.clock()) 找到服务进程（令牌来自\(source)），端口 \(ports.count) 个" }
             self.askAntigravity(pid: pid, token: token, ports: ports)
         }
     }
 
-    /// 找到 Antigravity 的 language_server 进程，返回 (pid, 令牌)
-    func antigravityServer() -> (Int32, String)? {
+    static let agyDaemonDir = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".gemini/antigravity/daemon")
+
+    static func pidAlive(_ pid: Int32) -> Bool { pid > 0 && (kill(pid, 0) == 0 || errno == EPERM) }
+
+    /// 新版（2.34 起）：Antigravity 把本机服务的 pid、端口、令牌写在 daemon/hub_<端口>.json。
+    /// 可能留着上次没删掉的旧文件，所以只认进程还活着的；有几个就取最新改过的那个。port 是 httpsPort（没有就是 nil，回头查监听端口）
+    static func antigravityHub(dir: URL, alive: (Int32) -> Bool) -> (pid: Int32, token: String, port: Int?)? {
+        let fm = FileManager.default
+        guard let names = try? fm.contentsOfDirectory(atPath: dir.path) else { return nil }
+        var found: [(pid: Int32, token: String, port: Int?, at: Date)] = []
+        for n in names where n.hasPrefix("hub_") && n.hasSuffix(".json") {
+            let url = dir.appendingPathComponent(n)
+            guard let data = fm.contents(atPath: url.path),
+                  let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+                  let pid = (obj["pid"] as? NSNumber)?.int32Value, alive(pid),
+                  let token = obj["csrfToken"] as? String, !token.isEmpty else { continue }
+            let at = (try? fm.attributesOfItem(atPath: url.path)[.modificationDate] as? Date) ?? .distantPast
+            found.append((pid, token, (obj["httpsPort"] as? NSNumber)?.intValue, at))
+        }
+        return found.max { $0.at < $1.at }.map { ($0.pid, $0.token, $0.port) }
+    }
+
+    func antigravityServer() -> (pid: Int32, token: String, port: Int?, source: String)? {
+        if let hub = Self.antigravityHub(dir: Self.agyDaemonDir, alive: Self.pidAlive) {
+            return (hub.pid, hub.token, hub.port, "daemon 文件")
+        }
         guard let out = run("/bin/ps", ["-ww", "-axo", "pid=,command="]) else { return nil }
         for line in out.split(separator: "\n") where line.contains("Antigravity.app/Contents/Resources/bin/language_server") {
             let parts = line.split(separator: " ").map(String.init)
             guard let pid = Int32(parts.first ?? "") else { continue }
-            if let token = AntigravityServer.csrfToken(command: String(line)) { return (pid, token) }
+            if let token = AntigravityServer.csrfToken(command: String(line)) { return (pid, token, nil, "启动参数") }
             // Read only the matched server's environment. Keep its contents out of logs and files.
             let environment = run("/bin/ps", ["eww", "-p", "\(pid)", "-o", "command="])
-            if let token = AntigravityServer.csrfToken(command: String(line), environment: environment) { return (pid, token) }
+            if let token = AntigravityServer.csrfToken(command: String(line), environment: environment) { return (pid, token, nil, "进程环境") }
         }
         return nil
     }
@@ -115,13 +139,11 @@ extension App {
     /// 2026-10-14 实测：View Usage 已经 98%，用户状态里还是 100%。和 Windows 版 AntigravityQuota.Read 一致
     static let agyMethods = ["RetrieveUserQuotaSummary", "GetUserStatus"]
     func askAntigravity(pid: Int32, token: String, ports: [Int], method: Int = 0) {
-        guard let port = ports.first else { return }
-        var req = URLRequest(url: URL(string: "https://127.0.0.1:\(port)/exa.language_server_pb.LanguageServerService/\(Self.agyMethods[method])")!)
-        req.httpMethod = "POST"
-        req.timeoutInterval = 5
-        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        req.setValue(token, forHTTPHeaderField: "X-Codeium-Csrf-Token")
-        req.httpBody = #"{"metadata":{"ideName":"antigravity","extensionName":"antigravity","locale":"en"}}"#.data(using: .utf8)
+        guard let port = ports.first else {
+            DispatchQueue.main.async { self.pushAgyStale() }
+            return
+        }
+        let req = Self.agyRequest(port: port, method: Self.agyMethods[method], token: token)
         if agySession == nil { agySession = URLSession(configuration: .ephemeral, delegate: LocalhostTrust(), delegateQueue: nil) }
         agySession!.dataTask(with: req) { [weak self] data, resp, _ in
             guard let self else { return }
@@ -136,10 +158,33 @@ extension App {
             }
             guard let json = try? JSONSerialization.data(withJSONObject: q), let arg = String(data: json, encoding: .utf8) else { return }
             DispatchQueue.main.async {
+                guard defaults.bool(forKey: "agyQuota") else { return }
                 self.agyPort = (pid, port)
+                self.agyLast = (q, Date())
                 self.quotaJS("gemini", "setQuota('gemini', \(arg))")
             }
         }.resume()
+    }
+
+    /// 没问到（Antigravity 关了、或者问不通）：问到过就接着交最后一次的数，标上 source: stale 和几点问到的（网页标「HH:mm 的数据」，
+    /// 过了重置时间的窗口算满，见 agy-quota.js）；从没问到过就不显示。和 GPT 额度（applyCodex）一样
+    func pushAgyStale() {
+        guard defaults.bool(forKey: "agyQuota") else { return }   // 查的途中关掉了额度显示
+        guard let last = agyLast else { quotaJS("gemini", "setQuota('gemini', null)"); return }
+        var q = last.quota
+        q["source"] = "stale"; q["at"] = last.at.timeIntervalSince1970
+        guard let json = try? JSONSerialization.data(withJSONObject: q), let arg = String(data: json, encoding: .utf8) else { return }
+        quotaJS("gemini", "setQuota('gemini', \(arg))")
+    }
+
+    static func agyRequest(port: Int, method: String, token: String) -> URLRequest {
+        var req = URLRequest(url: URL(string: "https://127.0.0.1:\(port)/exa.language_server_pb.LanguageServerService/\(method)")!)
+        req.httpMethod = "POST"
+        req.timeoutInterval = 5
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.setValue(token, forHTTPHeaderField: "X-Codeium-Csrf-Token")
+        req.httpBody = #"{"metadata":{"ideName":"antigravity","extensionName":"antigravity","locale":"en"}}"#.data(using: .utf8)
+        return req
     }
 
     /// 额度汇总或用户状态，哪种都认（汇总优先）

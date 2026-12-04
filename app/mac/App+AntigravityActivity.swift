@@ -14,8 +14,8 @@ extension App {
         let cached = agyActivityPort
         DispatchQueue.global(qos: .utility).async { [weak self] in
             guard let self else { return }
-            guard let (pid, token) = self.antigravityServer() else { self.finishAntigravityActivity(nil, pid: nil); return }
-            let ports = cached.flatMap { $0.pid == pid ? [$0.port] : nil } ?? self.listeningPorts(pid)
+            guard let (pid, token, port, _) = self.antigravityServer() else { self.finishAntigravityActivity(nil, pid: nil); return }
+            let ports = port.map { [$0] } ?? cached.flatMap { $0.pid == pid ? [$0.port] : nil } ?? self.listeningPorts(pid)
             self.askAntigravityActivity(pid: pid, token: token, ports: ports, session: session)
         }
     }

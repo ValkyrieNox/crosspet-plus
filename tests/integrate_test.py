@@ -133,6 +133,132 @@ class IntegrationTests(unittest.TestCase):
         for event in integrate.load_json(integrate.REPO / 'integrations/qwen/hooks.json')['hooks']:
             self.assertIn(f'"{event}"', hook, event)
 
+    # ---- TRAE（字节）----
+    # 全局钩子写在 ~/.trae-cn/hooks.json（国际版 ~/.trae），格式和 Claude Code 一样，外面要有 "version": 1
+    def test_trae_template(self):
+        data = integrate.load_json(integrate.REPO / 'integrations/trae/hooks.json')
+        self.assertEqual(data['version'], 1)
+        entries = [c for gs in data['hooks'].values() for g in gs for c in g['hooks']]
+        self.assertEqual({e['command'] for e in entries}, {'python3 "$HOME/Library/Application Support/CrossPet/crosspet-hook.py" trae'})
+        hook = (integrate.REPO / 'integrations/crosspet-hook.py').read_text(encoding='utf-8')
+        for event in data['hooks']:
+            self.assertIn(f'"{event}"', hook, event)
+    def test_trae_install_and_uninstall(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            cn, intl = Path(tmp) / '.trae-cn', Path(tmp) / '.trae'
+            cn.mkdir(); intl.mkdir()
+            (cn / 'argv.json').write_text('{}')
+            (intl / 'skills').mkdir()   # 只有别的工具装的 skills、没打开过国际版：不往这里写
+            with mock.patch.object(integrate, 'TRAE_HOMES', (cn, intl)), contextlib.redirect_stdout(io.StringIO()):
+                integrate.trae(True)
+                self.assertEqual(integrate.load_json(cn / 'hooks.json')['version'], 1)
+                self.assertTrue(integrate.has_trae())
+                self.assertFalse((intl / 'hooks.json').exists())
+                integrate.trae(False)
+                self.assertFalse((cn / 'hooks.json').exists())   # 只剩 CrossPet 写的空壳：删掉
+                # 用户自己也有钩子：撤销时只拿掉 CrossPet 的
+                other = {'type': 'command', 'command': 'echo keep-me'}
+                integrate.save_json(cn / 'hooks.json', {'version': 1, 'hooks': {'Stop': [{'hooks': [other]}]}})
+                integrate.trae(True)
+                integrate.trae(True)
+                self.assertEqual(len(integrate.load_json(cn / 'hooks.json')['hooks']['Stop']), 2)   # 重复接入不叠加
+                integrate.trae(False)
+                self.assertEqual(integrate.load_json(cn / 'hooks.json'), {'version': 1, 'hooks': {'Stop': [{'hooks': [other]}]}})
+    def test_trae_registered_as_target(self):
+        self.assertIn('trae', integrate.TARGETS)
+        self.assertEqual(integrate.SEEN_KEY['trae'], 'trae')
+
+    # Kimi Code：钩子写在 ~/.kimi-code/config.toml 的 [[hooks]] 表里，CrossPet 的条目整段夹在两行标记之间
+    KIMI_TOML = 'default_model = "kimi-code/k3"\n\n[[hooks]]\nevent = "Notification"\ncommand = "terminal-notifier -message done"\n\n[thinking]\nenabled = true\n'
+    def run_kimi(self, tmp, install, text=None):
+        home = Path(tmp) / '.kimi-code'; home.mkdir(exist_ok=True)
+        (home / 'device_id').write_text('x')   # Kimi Code 自己的文件：只有 config.toml 不算装过
+        cfg = home / 'config.toml'
+        if text is not None:
+            cfg.write_text(text, encoding='utf-8')
+        with mock.patch.object(integrate, 'KIMI_HOME', home), mock.patch.object(integrate, 'KIMI_CONFIG', cfg), \
+             contextlib.redirect_stdout(io.StringIO()):
+            integrate.kimi(install)
+        return cfg.read_text(encoding='utf-8') if cfg.exists() else None
+    def test_kimi_install_is_idempotent_and_reversible(self):
+        import tomllib
+        with tempfile.TemporaryDirectory() as tmp:
+            first = self.run_kimi(tmp, True, self.KIMI_TOML)
+            self.assertEqual(self.run_kimi(tmp, True), first)                      # 重复接入不叠加
+            data = tomllib.loads(first)                                            # 还是合法的 TOML
+            ours = [h for h in data['hooks'] if 'crosspet-hook.py' in h['command']]
+            self.assertEqual({h['event'] for h in ours}, set(integrate.KIMI_EVENTS))
+            for h in data['hooks']:
+                self.assertLessEqual(set(h), {'event', 'matcher', 'command', 'timeout'})   # 多一个字段整个配置读不进去
+            self.assertTrue(all(h['command'].endswith(' kimi') for h in ours))
+            self.assertIn({'event': 'Notification', 'command': 'terminal-notifier -message done'}, data['hooks'])   # 别人的不动
+            self.assertEqual(data['thinking'], {'enabled': True})
+            self.assertEqual(self.run_kimi(tmp, False).strip(), self.KIMI_TOML.strip())   # 撤销后和原来一样
+    def test_kimi_uninstall_removes_entries_without_markers(self):
+        # 标记被人删了、只剩条目：按 [[hooks]] 表认出命令里有 crosspet-hook.py 的
+        loose = self.KIMI_TOML + '\n[[hooks]]\nevent = "Stop"\ncommand = \'python3 "x/crosspet-hook.py" kimi\'\n'
+        with tempfile.TemporaryDirectory() as tmp:
+            self.assertEqual(self.run_kimi(tmp, False, loose).strip(), self.KIMI_TOML.strip())
+    def test_kimi_uninstall_leaves_untouched_config_alone(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self.assertEqual(self.run_kimi(tmp, False, self.KIMI_TOML), self.KIMI_TOML)
+            self.assertEqual(list((Path(tmp) / '.kimi-code').glob('*.bak-crosspet-*')), [])   # 没改就不备份
+    def test_kimi_skips_when_not_installed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp) / '.kimi-code'
+            with mock.patch.object(integrate, 'KIMI_HOME', home), mock.patch.object(integrate, 'KIMI_CONFIG', home / 'config.toml'), \
+                 contextlib.redirect_stdout(io.StringIO()):
+                integrate.kimi(True)
+            self.assertFalse(home.exists())
+    def test_kimi_registered_and_events_known_to_hook(self):
+        self.assertIn('kimi', integrate.TARGETS)
+        self.assertEqual(integrate.SEEN_KEY['kimi'], 'kimi')
+        hook = (integrate.REPO / 'integrations/crosspet-hook.py').read_text(encoding='utf-8')
+        for event in integrate.KIMI_EVENTS:
+            self.assertIn(f'"{event}"', hook, event)
+    def test_toml_str_quotes(self):
+        import tomllib
+        for value in ['python3 "$HOME/a b/crosspet-hook.py" kimi', "C:/it's/py.exe x kimi", 'C:\\x\\y "z"']:
+            self.assertEqual(tomllib.loads('v = ' + integrate.toml_str(value))['v'], value)
+
+
+class WindowsClaudeExecFormTests(unittest.TestCase):
+    # #45：Windows 上 Claude Code 的钩子写成 exec 形式（command 是随包 Python、args 是参数），不经过命令行壳；
+    # 在 macOS 上假装成 Windows 跑一遍 load_template（os 换成只把 name 改成 nt 的代理，SUPPORT 指到临时目录）
+    class _Os:
+        name = 'nt'
+        def __getattr__(self, k): return getattr(os, k)
+    def _template(self, tmp):
+        with mock.patch.object(integrate, 'os', self._Os()), mock.patch.object(integrate, 'SUPPORT', Path(tmp)):
+            return integrate.load_template(integrate.REPO / 'integrations/claude-code/hooks.json')
+    def test_claude_hooks_are_exec_form(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            hooks = [h for groups in self._template(tmp)['hooks'].values() for g in groups for h in g['hooks']]
+            self.assertTrue(hooks)
+            for h in hooks:
+                self.assertEqual(h['command'], str(Path(sys.executable)))
+                self.assertEqual(h['args'], ['-I', str(Path(tmp) / integrate.MARK), 'claude'])
+                self.assertNotIn('onFailure', h)   # 不写：默认就不拦，旧版 Claude Code 也不认这个字段
+                self.assertEqual(h['timeout'], 5)
+    def test_exec_form_entries_are_ours_and_user_hooks_kept(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            ours = self._template(tmp)['hooks']['PreToolUse'][0]
+            mine = {'matcher': 'Bash', 'hooks': [{'type': 'command', 'command': 'node', 'args': ['check.js']}]}
+            mixed = {'matcher': '*', 'hooks': [ours['hooks'][0], {'type': 'command', 'command': 'echo hi'}]}
+            kept = integrate.without_ours([mine, ours, mixed])
+            self.assertEqual(kept, [mine, {'matcher': '*', 'hooks': [{'type': 'command', 'command': 'echo hi'}]}])
+
+
+class SeenTests(unittest.TestCase):
+    # #44：增强版 mod 的心跳写成了带引号的字符串（"1793979559"），诊断读不出、一直「没有记录」；旧 mod 写的文件也要认
+    def test_seen_reads_plain_and_quoted(self):
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(integrate, 'STATE_DIR', Path(tmp)):
+            now = int(integrate.time.time()) if hasattr(integrate, 'time') else int(__import__('time').time())
+            (Path(tmp) / 'seen-claude-mod').write_text(f'"{now}"')
+            self.assertNotEqual(integrate.seen('claude-mod'), '没有记录')
+            (Path(tmp) / 'seen-claude-mod').write_text(str(now))
+            self.assertNotEqual(integrate.seen('claude-mod'), '没有记录')
+
 
 class CursorIntegrationTests(unittest.TestCase):
     def setUp(self):
@@ -272,6 +398,66 @@ DSH_PROVIDER = """- insert:
         apiKey: sk-xxx
 """
 DSH_OURS_ONLY = "    - id: crosspet\n      name: '@local/dsh-plugin-crosspet'\n"
+
+
+class OpenCodeIntegrationTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory(prefix='crosspet-opencode-integration-')
+        self.addCleanup(self.tmp.cleanup)
+        self.home = Path(self.tmp.name) / 'config'
+        self.plugin = self.home / 'plugins/crosspet.js'
+        patch = mock.patch.multiple(integrate, OPENCODE_HOME=self.home, OPENCODE_PLUGIN=self.plugin)
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def run_target(self, install):
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            integrate.opencode(install)
+        return out.getvalue()
+
+    def test_skips_when_opencode_has_not_run(self):
+        self.assertIn('没找到 OpenCode', self.run_target(True))
+        self.assertFalse(self.home.exists())
+        self.assertFalse(integrate.has_opencode())
+
+    def test_install_is_idempotent_and_uninstall_only_removes_ours(self):
+        self.home.mkdir(parents=True)
+        other = self.home / 'plugins/other.js'
+        other.parent.mkdir()
+        other.write_text('export default {}\n', encoding='utf-8')
+        config = self.home / 'opencode.json'
+        config.write_text('{"model":"keep/me"}\n', encoding='utf-8')
+        self.run_target(True)
+        self.assertTrue(integrate.has_opencode())
+        self.assertEqual(self.plugin.read_bytes(), (integrate.REPO / 'integrations/opencode/crosspet.js').read_bytes())
+        first = self.plugin.read_bytes()
+        self.run_target(True)
+        self.assertEqual(self.plugin.read_bytes(), first)
+        self.assertEqual(other.read_text(encoding='utf-8'), 'export default {}\n')
+        self.assertEqual(config.read_text(encoding='utf-8'), '{"model":"keep/me"}\n')
+        self.assertIn('opencode', integrate.installed())
+        self.run_target(False)
+        self.assertFalse(self.plugin.exists())
+        self.assertTrue(other.exists())
+        self.assertTrue(config.exists())
+        self.assertFalse(integrate.has_opencode())
+
+    def test_uninstall_leaves_unrelated_same_name_plugin(self):
+        self.plugin.parent.mkdir(parents=True)
+        self.plugin.write_text('// user-owned plugin\n', encoding='utf-8')
+        self.run_target(False)
+        self.assertEqual(self.plugin.read_text(encoding='utf-8'), '// user-owned plugin\n')
+        self.assertFalse(integrate.has_opencode())
+
+    def test_registered_with_heartbeat_and_diagnostics(self):
+        self.assertIn('opencode', integrate.TARGETS)
+        self.assertEqual(integrate.SEEN_KEY['opencode'], 'opencode')
+        self.home.mkdir(parents=True)
+        self.run_target(True)
+        with mock.patch.object(integrate, 'STATE_DIR', Path(self.tmp.name) / 'state'):
+            text = integrate.diagnose()
+        self.assertIn('[OpenCode]', text)
+        self.assertIn('crosspet.js', text)
 
 
 class GrokIntegrationTests(unittest.TestCase):

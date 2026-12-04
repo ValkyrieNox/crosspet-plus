@@ -36,7 +36,7 @@ namespace CrossPet
             if (!ready || Paused || !Store.Flag("followApps") || exe == "") return;
             if (string.IsNullOrWhiteSpace(match)) return;   // 对照表里没有，或者值留空：这个程序不跟随
             match = HostCharacter(match);
-            // 多桌宠开着时先问 FollowPolicy.foregroundTarget（固定了主桌宠、她已经有一只站着：不换）；关着时照旧直接换
+            // 多桌宠开着时先问 FollowPolicy.foregroundTarget（固定了主桌宠、主桌宠的角色最近有会话：不换）；关着时照旧直接换
             if (match != current) FollowTo(match, why, exe);
         }
 
@@ -73,7 +73,7 @@ namespace CrossPet
         bool HostRoutesChanged()
         {
             var changed = false;
-            foreach (var host in new[] { "deepseek", "workbuddy", "zcode", "claude", "gpt", "qwen", "cursor" })
+            foreach (var host in new[] { "deepseek", "workbuddy", "zcode", "claude", "gpt", "qwen", "kimi", "cursor", "opencode", "trae", "ccgui" })
             {
                 try
                 {
@@ -94,7 +94,7 @@ namespace CrossPet
         /// 一个程序里能用好几家模型（比如 DeepSeek Harness）：它的接入插件把当前角色写在 &lt;角色&gt;-host.json，
         /// 切到这个程序时换成那个角色。一天内写的才算，角色不存在就还用对照表里的
         /// </summary>
-        static readonly Dictionary<string, string> HostDefaults = new Dictionary<string, string> { ["zcode"] = "glm", ["qwen"] = "qwen" };
+        static readonly Dictionary<string, string> HostDefaults = new Dictionary<string, string> { ["zcode"] = "glm", ["qwen"] = "qwen", ["trae"] = "doubao" };
         string HostCharacter(string id)
         {
             var file = Path.Combine(Store.State, id + "-host.json");

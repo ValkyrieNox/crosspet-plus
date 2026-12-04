@@ -4,6 +4,22 @@
 // 设计见 docs/superpowers/specs/2026-10-16-whats-new-design.md；测试 tests/whats_new.test.js
 ;(function (root) {
   const LIST = [
+    { version: '1.4.1', items: [
+      { icon: '🫘', title: '新角色：豆包', text: '抱着豆包头套的生活小帮手：紫到青的渐变长发、侧马尾，话多嘴甜、反应快，出错了先「我错了我错了，嘿嘿」，闹别扭时把头套戴上躲起来。用豆包的模型时（TRAE、DeepSeek Harness、WorkBuddy、OpenCode、Cursor 里）她来演。她在桌面上时，DeepSeek 偶尔会偷戴她的头套来冒充……', go: { tab: 'character' } },
+      { icon: '🧸', title: '迷你小帮手', text: '她脚边多了一个 Q 版的自己，跟着她思考、干活、睡觉、欢呼。两个 AI 升到「好朋友」时会互送小帮手，送了就一直留在她身边，最多 6 个围着她。不想要可以在「角色」页关掉，或者只显示她自己的。', go: { tab: 'character', key: 'showMinis' } },
+      { icon: '🔭', title: '群星 GPT', text: 'GPT 的新皮肤：观星者，拿着黄铜小望远镜和星图，腰上一圈星环。右键「换角色 → GPT · 群星」。穿着它时，DeepSeek 会趁她不在溜进观星台找「鲸鱼座」……', go: { tab: 'character' } },
+      { icon: '🔌', title: '接入 OpenCode、TRAE、CC GUI', text: 'OpenCode、TRAE（字节的 AI 编程 IDE，国内版）和 CC GUI 里干活时她也会跟着动，按当前模型换角色。在「接入 AI」页点一下就好；TRAE 还要在它的设置 → Hooks 里打开「已配置的 Hooks」，CC GUI 要完全退出再打开。', go: { tab: 'ai' } },
+      { icon: '📊', title: 'Gemini 额度只看 Gemini 的', text: 'Gemini 的额度默认只显示它自己的 5 小时和本周，排法和 GPT、Claude 一样；想看 Antigravity 里 Claude、GPT 模型的额度，在「额度」页换成「5小时和 Claude/GPT」。关掉 Antigravity 后也接着显示最后一次的数。', go: { tab: 'quota', key: 'agyQuotaMode' } },
+    ] },
+    { version: '1.4.0', items: [
+      { icon: '🎻', title: '新角色：Kimi', text: '从月亮上来的音乐少女小女仆：银白长发、拉小提琴，话多、有点爱做梦，大活干完谢幕鞠躬。用 Kimi 的模型时（ZCode、WorkBuddy、Cursor 里，或者 Claude Code 走 Kimi 的接口）她来演。Kimi 在桌面上时，DeepSeek 偶尔会借了她的发夹和小提琴、举着纸板月亮来冒充她……', go: { tab: 'character' } },
+      { icon: '🔌', title: '接入 Kimi Code', text: 'Kimi Code（月之暗面的命令行编程工具）里干活时她也会跟着动，按会话的模型换角色。在「接入 AI」页点一下 Kimi Code 就好。', go: { tab: 'ai' } },
+      { icon: '📖', title: '我们的小本子', text: '右键她 →「我们的小本子」，旁边翻开一本小册子：一起干了多少轮、多长时间、最忙的一天，摸了几次头、戳了几下，还有小成就和纪念日。每个角色一本自己风格的本子。翻到第二页是朋友们的留言，发生过事的日子（升级成好朋友、一起聊过天、过节……）能往回翻。拖本子的边缘可以整本放大缩小。' },
+      { icon: '🥤', title: '久坐、喝水提醒', text: '到点主桌宠伸个懒腰，或者捧着杯子喝口水，提醒你一句，半分钟后自己收起。间隔可选 30–120 分钟；她正在干活时等手上的事停下再说，夜里不提醒。在「通用」页打开（默认关）。', go: { tab: 'general', key: 'sitRemind' } },
+      { icon: '👻', title: '让开', text: '她挡住按钮时，鼠标停在她身上按一下 ⌥（Windows 是 Ctrl）：她变成半透明，鼠标穿过她，直接点后面的东西；鼠标离开她就恢复。' },
+      { icon: '🎩', title: '魔术师 Gemini', text: 'Gemini 的新皮肤：小礼帽、短披风、黑白小魔杖，机灵爱让你猜「哪只手」，有一整套魔术师口吻的台词。右键「换角色 → Gemini · 魔术师」。穿着它时，DeepSeek 会偷偷借走她的帽子……', go: { tab: 'character' } },
+      { icon: '💬', title: '她们聊得更多了', text: '几只桌宠在一起时，每对能聊的话多了好几倍，会拿真实的数字聊天（今天谁干得多、认识几天），三只以上还会轮流接一个话题；气泡停得更久，看得出在对话。降智龙崽、Claude 卫衣、圣女、魔术师这几套性格不同的皮肤，说话也换成各自的口吻。', go: { tab: 'character', key: 'multiPets' } },
+    ] },
     { version: '1.3.9', items: [
       { icon: '👯', title: '多桌宠', text: '同时开着几个 AI（比如 Claude 和 Codex）时，干活的那几个各出来一只，各演各的；你离开 AI 软件一会儿，干完活的就先去休息。在「角色」页打开「几个 AI 各显示一只」，还能固定主桌宠、选她们什么时候在（干活时才来，或者程序开着就在）。想热闹一下，右键「集合！」把每个角色都叫出来排排站，「解散」再送回去（开关关着也能用）。Claude 要分出桌面和终端两只，需要在「接入 AI」页点一次「更新」。', go: { tab: 'character', key: 'multiPets' } },
       { icon: '💞', title: '她们的友谊', text: '一起站在桌面上、一起干活、前后脚干完、你先后摸了两只的头，她们都会慢慢亲近起来。一起站过的每一对会列在「角色」页下面的「她们的友谊」里，最多 10 颗心；涨得不快，也不会往下掉。两只都闲着时偶尔会聊两句，心越多聊得越亲近。', go: { tab: 'character' } },

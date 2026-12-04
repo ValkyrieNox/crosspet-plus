@@ -287,8 +287,124 @@ static class Program
         Check("在跑的程序：Codex 算 codex", RunningClient.Of("codex.exe", "gpt", true) == "codex");
         Check("在跑的程序：有窗口的 Claude 是桌面，没窗口的不算", RunningClient.Of("claude.exe", "claude", true) == "claude-desktop" && RunningClient.Of("claude.exe", "claude", false) == null);
         Check("在跑的程序：Antigravity、其余按对照表", RunningClient.Of("antigravity.exe", "gemini", true) == "antigravity" && RunningClient.Of("workbuddy.exe", "workbuddy", true) == "workbuddy");
+        // 让开：鼠标在她身上按一下 Ctrl 让开，松开键也保持，鼠标离开才回来；不在她身上按 Ctrl 不算
+        Check("让开：在她身上按 Ctrl → 让开", YieldRule.Next(false, true, true));
+        Check("让开：不在她身上按 Ctrl → 不让开", !YieldRule.Next(false, false, true));
+        Check("让开：让开后松开 Ctrl、鼠标还在她身上 → 保持", YieldRule.Next(true, true, false));
+        Check("让开：鼠标离开她 → 回来", !YieldRule.Next(true, false, false) && !YieldRule.Next(true, false, true));
+        Check("让开：只认单按 Ctrl，Ctrl+Shift / Ctrl+Alt 不算", YieldRule.OnlyCtrl(vk => vk == 0x11) && !YieldRule.OnlyCtrl(vk => vk == 0x11 || vk == 0x10)
+            && !YieldRule.OnlyCtrl(vk => vk == 0x11 || vk == 0x12) && !YieldRule.OnlyCtrl(vk => false));
+
+        // 收尾子进程（#48）：先关输入请它自己退出，等不到才强杀。用真进程测（Windows 上没有 cat / sleep 就跳过）
+        if (File.Exists("/bin/cat") && File.Exists("/bin/sleep"))
+        {
+            System.Diagnostics.Process Start(string f, string a) => System.Diagnostics.Process.Start(
+                new System.Diagnostics.ProcessStartInfo(f, a) { UseShellExecute = false, RedirectStandardInput = true, RedirectStandardOutput = true });
+
+            using (var p = Start("/bin/cat", ""))
+            {
+                var killed = false;
+                var ok = ProcessStop.Stop(p, () => p.StandardInput.Close(), 3000, _ => killed = true);
+                Check("收尾：读到输入结束就退出的 → 自己退出、不强杀", ok && !killed && p.HasExited);
+            }
+            using (var p = Start("/bin/sleep", "30"))
+            {
+                var killed = false;
+                var ok = ProcessStop.Stop(p, () => p.StandardInput.Close(), 300, x => { killed = true; x.Kill(); });
+                p.WaitForExit(3000);
+                Check("收尾：关了输入还不退的 → 超时后强杀", !ok && killed && p.HasExited);
+            }
+            using (var p = Start("/bin/cat", ""))
+            {
+                p.StandardInput.Close(); p.WaitForExit(3000);
+                bool closed = false, killed = false;
+                var ok = ProcessStop.Stop(p, () => closed = true, 300, _ => killed = true);
+                Check("收尾：已经退出的 → 什么都不做", ok && !closed && !killed);
+            }
+            using (var p = Start("/bin/sleep", "30"))
+            {
+                var killed = false;
+                ProcessStop.Stop(p, () => throw new IOException("管道已断"), 200, x => { killed = true; x.Kill(); });
+                p.WaitForExit(3000);
+                Check("收尾：关输入出错 → 照样超时强杀", killed && p.HasExited);
+            }
+        }
+
+        // 小本子补算：和 Mac 共用夹具 tests/fixtures/notebook（规则见 app/mac/NotebookScan.swift），输出要和 expected.json 一模一样
+        var nbHome = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "../../../../../fixtures/notebook/home"));
+        var nbGot = JsonSerializer.Serialize(NotebookScan.ScanAll(nbHome, s => Js(JsonDocument.Parse(s).RootElement), new Dictionary<string, string>()));
+        var nbWant = File.ReadAllText(Path.Combine(nbHome, "../expected.json"));
+        Check("小本子补算：夹具结果和 expected.json 一致（" + nbGot + "）", SameJson(JsonDocument.Parse(nbGot).RootElement, JsonDocument.Parse(nbWant).RootElement));
+        Check("小本子补算：文件夹不存在就是空的", JsonSerializer.Serialize(NotebookScan.ScanAll(Path.Combine(nbHome, "nope"), s => Js(JsonDocument.Parse(s).RootElement), new Dictionary<string, string>()))
+            == "[{\"source\":\"claude-code\",\"events\":[]},{\"source\":\"codex\",\"events\":[]}]");
+        // 小本子放哪（物理像素、y 向下）：她右边、上沿对齐她的上沿，右边放不下放左边，再夹进工作区
+        var nbWork = new CompanionPlace.Rect(0, 0, 1920, 1040);
+        var nbSize = new CompanionPlace.Size(408, 600);
+        var nbRight = NotebookPlace.Place(new CompanionPlace.Rect(800, 300, 260, 362), nbSize, nbWork, 12);
+        Check("小本子位置：右边放得下放右边，压着她 12", nbRight.X == 800 + 260 - 12 && nbRight.Y == 300 && nbRight.W == 408 && nbRight.H == 600);
+        var nbLeft = NotebookPlace.Place(new CompanionPlace.Rect(1600, 300, 260, 362), nbSize, nbWork, 12);
+        Check("小本子位置：右边放不下放左边", nbLeft.X == 1600 - 408 + 12 && nbLeft.Y == 300);
+        var nbLow = NotebookPlace.Place(new CompanionPlace.Rect(800, 700, 260, 362), nbSize, nbWork, 12);
+        Check("小本子位置：太靠下往上挪，底边贴着工作区", nbLow.Y == 1040 - 600);
+        var nbHigh = NotebookPlace.Place(new CompanionPlace.Rect(800, -100, 260, 362), nbSize, nbWork, 12);
+        Check("小本子位置：她探出屏幕上边时顶边贴着工作区", nbHigh.Y == 0);
+        var nbSecond = NotebookPlace.Place(new CompanionPlace.Rect(2000, 300, 260, 362), nbSize, new CompanionPlace.Rect(1920, 0, 1920, 1040), 12);
+        Check("小本子位置：第二块屏幕上照样在她右边", nbSecond.X == 2000 + 260 - 12);
+        var nbTiny = NotebookPlace.Place(new CompanionPlace.Rect(100, 100, 260, 362), nbSize, new CompanionPlace.Rect(0, 0, 300, 500), 12);
+        Check("小本子位置：屏幕比本子还小时贴左上角", nbTiny.X == 0 && nbTiny.Y == 0);
+        // 主桌宠页面交给外壳转的事（companionCall 的 fn）：外壳只认名单里的；页面新加了一种、名单忘了加，额外那只就收不到（送礼那一幕曾经这样）
+        Check("转话名单：认 celebrate / chat / answerRoll / miniGift", new[] { "celebrate", "chat", "answerRoll", "miniGift" }.All(CompanionCallRule.Allows));
+        Check("转话名单：别的不认", !CompanionCallRule.Allows("eval") && !CompanionCallRule.Allows(null) && !CompanionCallRule.Allows(""));
+        var indexHtml = FindUp(Path.Combine("app", "web", "index.html"));
+        Check("转话名单：找得到 index.html", indexHtml != null);
+        if (indexHtml != null)
+        {
+            var fns = System.Text.RegularExpressions.Regex.Matches(File.ReadAllText(indexHtml), @"companionCall:\s*\{[^}]*?fn:\s*'(\w+)'")
+                .Cast<System.Text.RegularExpressions.Match>().Select(m => m.Groups[1].Value).Distinct().ToList();
+            Check("转话名单：页面里交出去的 fn 都在名单里（" + string.Join("、", fns) + "）", fns.Count >= 4 && fns.All(CompanionCallRule.Allows));
+        }
+
+        // Antigravity 2.34 起令牌写在 daemon\hub_<端口>.json（不在启动参数里了），挑法和 macOS 的 tests/antigravity_quota_probe.sh 一样
+        {
+            object H(string json) => Js(JsonDocument.Parse(json).RootElement);
+            Func<int, bool> alive = pid => pid != 999;
+            var now = new DateTime(2026, 11, 22, 12, 0, 0);
+            var h1 = AntigravityQuota.PickHub(new[] { (H("{\"pid\":10,\"httpsPort\":51880,\"httpPort\":51881,\"lsVersion\":\"2.34.0\",\"csrfToken\":\"tok\"}"), now) }, alive);
+            Check("hub：取 pid、https 端口、令牌", h1 != null && h1.Value.pid == 10 && h1.Value.token == "tok" && h1.Value.port == 51880);
+            Check("hub：没有文件 = null（退回查启动参数）", AntigravityQuota.PickHub(new (object, DateTime)[0], alive) == null);
+            var h2 = AntigravityQuota.PickHub(new[] {
+                (H("{\"pid\":10,\"httpsPort\":1,\"csrfToken\":\"old\"}"), now.AddHours(-1)),
+                (H("{\"pid\":999,\"httpsPort\":2,\"csrfToken\":\"dead\"}"), now.AddHours(1)),
+                (H("{\"pid\":11,\"httpsPort\":3,\"csrfToken\":\"new\"}"), now),
+                (H("{\"pid\":12,\"httpsPort\":4,\"csrfToken\":\"\"}"), now.AddHours(2)),
+                ("not json", now.AddHours(3)),
+            }, alive);
+            Check("hub：进程没了的、令牌空的、坏文件都不认，活着的里取最新", h2 != null && h2.Value.token == "new" && h2.Value.port == 3);
+            var h3 = AntigravityQuota.PickHub(new[] { (H("{\"pid\":10,\"csrfToken\":\"tok\"}"), now) }, alive);
+            Check("hub：没写端口 = port 为 null（回头查监听端口）", h3 != null && h3.Value.port == null);
+        }
+
         Console.WriteLine(fails == 0 ? "全部通过" : $"{fails} 项失败");
         return fails == 0 ? 0 : 1;
+    }
+
+    // 两段 JSON 一样（对象不看键的顺序，数字按值比）
+    static bool SameJson(JsonElement a, JsonElement b)
+    {
+        if (a.ValueKind != b.ValueKind) return false;
+        switch (a.ValueKind)
+        {
+            case JsonValueKind.Object:
+                var pa = a.EnumerateObject().ToDictionary(p => p.Name, p => p.Value);
+                var pb = b.EnumerateObject().ToDictionary(p => p.Name, p => p.Value);
+                return pa.Count == pb.Count && pa.All(kv => pb.TryGetValue(kv.Key, out var v) && SameJson(kv.Value, v));
+            case JsonValueKind.Array:
+                var la = a.EnumerateArray().ToList(); var lb = b.EnumerateArray().ToList();
+                return la.Count == lb.Count && la.Zip(lb, SameJson).All(x => x);
+            case JsonValueKind.Number: return a.GetDecimal() == b.GetDecimal();
+            case JsonValueKind.String: return a.GetString() == b.GetString();
+            default: return true;
+        }
     }
 
     // 把 JSON 转成和 Windows 上 JavaScriptSerializer 一样的形状：对象 → Dictionary，数组 → object[]，整数 → int，小数 → decimal

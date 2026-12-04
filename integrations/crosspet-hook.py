@@ -5,6 +5,7 @@
     python3 crosspet-hook.py <角色id>          # 角色id：claude / gpt / deepseek / gemini
     python3 crosspet-hook.py <角色id> <事件名>  # 事件 JSON 里不带事件名的（Antigravity）
     python3 crosspet-hook.py workbuddy          # 一个程序里能用好几家模型（WorkBuddy、ZCode、Hermes Agent）：按模型选角色
+    python3 crosspet-hook.py trae               # TRAE（字节）：事件里没有模型名，默认由豆包来演
     python3 crosspet-hook.py --ensure           # 只确保桌宠在跑（没开着就打开；用户手动退出过或关了这个功能就不管）
 钩子事件 JSON 从 stdin 传入。认得 Claude Code、Codex、DeepSeek Harness、Gemini CLI、Antigravity 的事件。
 
@@ -15,6 +16,7 @@
 用 /tmp 是因为有的 AI（比如 DeepSeek Harness）的钩子跑在沙箱里，只允许写 /tmp。
 """
 import hashlib
+import base64
 import json
 import math
 import os
@@ -62,19 +64,31 @@ def detect_client(host: str) -> str:
     return integration_name([sys.argv[0], host, *sys.argv[2:]])
 
 
-def _lock(f) -> None:
-    try:
-        if os.name == "nt":
-            import msvcrt
-            msvcrt.locking(f.fileno(), msvcrt.LK_LOCK, 1)
-        else:
-            import fcntl
-            fcntl.flock(f, fcntl.LOCK_EX)
-    except Exception:
-        pass
+def _lock(f, timeout: float = .15) -> None:
+    """排队写共享文件。等不到就抛 TimeoutError，调用的地方跳过这次记录：观察者不能拖住 AI。
+    Windows 上以前用 LK_LOCK，每次重试隔 1 秒、最多 10 秒，超过 Claude 给钩子的 5 秒（#45 @Ink-Stained-Clouds）"""
+    deadline = time.monotonic() + timeout
+    while True:
+        try:
+            f.seek(0)
+            if os.name == "nt":
+                import msvcrt
+                msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 1)
+            else:
+                import fcntl
+                fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return
+        except OSError:
+            if time.monotonic() >= deadline:
+                raise TimeoutError("observer lock busy")
+            time.sleep(.005)
 
 
 def ledger(result: str, detail: str) -> None:
+    # TRAE 的钩子默认跑在它的沙箱里，只许写 /tmp：碰一下数据目录（哪怕只是打开锁文件）就被拦，
+    # 整个钩子以退出码 1 结束、在 TRAE 里记成出错（2026-11-22 实测）。状态文件在 /tmp 不受影响，这份记录就不写了
+    if os.environ.get("TRAE_SANDBOX_SBOX_ID"):
+        return
     try:
         d = app_data / "events"
         d.mkdir(parents=True, exist_ok=True)
@@ -223,17 +237,15 @@ def ensure_pet() -> str:
         exe = Path(os.environ.get("LOCALAPPDATA", str(Path.home() / "AppData/Local"))) / "Programs/CrossPet/CrossPet.exe"
         if not exe.exists():
             return f"不打开：没找到 {exe}"
-        # 独立进程：不挂在 AI 进程下面，AI 退出时桌宠不会被一起关掉
+        # 一律交给已经在跑的资源管理器去打开（和从开始菜单打开一样），不由钩子直接启动：
+        # - 商店装的 AI（Windows 版 ChatGPT / Codex 是打包应用）直接启动的子程序会带着它的沙箱身份，
+        #   桌宠往 %LOCALAPPDATA%\CrossPet 写的好感度、小本子等被系统悄悄转进那个应用的私有目录；
+        #   下次从开始菜单打开读的是真目录，看着像清零了，两份还各涨各的（用户反馈，1.3.10）
+        # - 有的 AI（WorkBuddy）把钩子放进不许脱离的作业对象，一轮结束就把里面的进程全关掉，直接打开的桌宠会跟着闪退
         detached = 0x00000008 | 0x00000200  # DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP
-        try:
-            subprocess.Popen([str(exe)], cwd=str(exe.parent), creationflags=detached | 0x01000000, **quiet)  # + CREATE_BREAKAWAY_FROM_JOB
-        except OSError:
-            # 有的 AI（WorkBuddy）把钩子放进不许脱离的作业对象，一轮结束就把里面的进程全关掉，直接打开的桌宠会跟着闪退。
-            # 交给已经在跑的资源管理器去打开（和从开始菜单打开一样），桌宠就不在这个作业对象里了
-            explorer = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "explorer.exe"
-            subprocess.Popen([str(explorer), str(exe)], creationflags=detached, **quiet)
-            return fresh_note + "已打开（由资源管理器打开）"
-        return fresh_note + "已打开"
+        explorer = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "explorer.exe"
+        subprocess.Popen([str(explorer), str(exe)], creationflags=detached, **quiet)
+        return fresh_note + "已打开（由资源管理器打开）"
     else:
         try:
             os.kill(int((state_dir / "pet.pid").read_text().strip()), 0)
@@ -336,12 +348,24 @@ def read_event():
 
 
 try:
-    event = read_event()
+    # CC GUI SDK 的命令执行不提供 stdin；参数中只传白名单元数据，不传对话或工具参数。
+    event = json.loads(base64.b64decode(sys.argv[3], validate=True).decode("utf-8")) \
+        if len(sys.argv) == 4 and sys.argv[2] == "--event-base64" else read_event()
 except Exception:
     event = None
 if not isinstance(event, dict):
     ledger("dropped", "bad-json")
     sys.exit(0)
+
+if character == "ccgui":
+    try:
+        enabled = json.loads((app_data / "ccgui-bridge.json").read_text(encoding="utf-8"))
+        token = enabled.get("token") if isinstance(enabled, dict) else None
+        if not isinstance(token, str) or not token or token != os.environ.get("CROSSPET_CCGUI_TOKEN"):
+            raise ValueError("retired bridge")
+    except (OSError, ValueError):
+        ledger("dropped", "ccgui-disconnected")
+        sys.exit(0)
 
 _sid = str(event.get("session_id") or event.get("sessionId") or event.get("conversationId") or "")
 _call = event.get("toolCall") if isinstance(event.get("toolCall"), dict) else {}
@@ -387,6 +411,25 @@ if os.environ.get("GROK_HOOK_EVENT") and character != "grok":
         ledger("dropped", "grok-imported-claude-hook")
         sys.exit(0)
     character = "grok"
+
+# TRAE（字节）：每个钩子进程都带 TRAE_PROJECT_DIR。在 TRAE 设置 → Hooks 里打开「导入 CLAUDE 中的 Hooks 配置」后，
+# 它也跑 ~/.claude/settings.json 的钩子，CrossPet 的 Claude 钩子就会以 claude 的名义被触发（还带着 CLAUDE_PROJECT_DIR）。
+# 和 Grok 一样：单独接入了 TRAE 时丢掉，没接入时改成 TRAE 来演
+def trae_hooks_installed() -> bool:
+    for d in (".trae-cn", ".trae"):
+        try:
+            if "crosspet-hook.py" in (Path.home() / d / "hooks.json").read_text(encoding="utf-8"):
+                return True
+        except (OSError, ValueError):
+            pass
+    return False
+
+
+if os.environ.get("TRAE_PROJECT_DIR") and character != "trae":
+    if trae_hooks_installed():
+        ledger("dropped", "trae-imported-claude-hook")
+        sys.exit(0)
+    character = "trae"
 # Grok Build 关闭会话时，在 SessionEnd 之后还会补发一个 reason=shutdown 的 Stop（不是一轮做完）：
 # 演了会把刚睡着的她拉回「开心」（10-27 实测）
 if os.environ.get("GROK_HOOK_EVENT") and event.get("hook_event_name") == "Stop" and event.get("reason") == "shutdown":
@@ -431,7 +474,7 @@ if character == "gpt" and "transcript_path" in event:
         ledger("dropped", "codex-suggestion")
         sys.exit(0)
 
-arg_event = sys.argv[2] if len(sys.argv) > 2 else ""
+arg_event = sys.argv[2] if len(sys.argv) > 2 and sys.argv[2] != "--event-base64" else ""
 name = event.get("hook_event_name") or arg_event
 source_host = character  # 不能用按模型换过的角色来分会话 / 工具计数
 client = detect_client(source_host)
@@ -560,13 +603,14 @@ try:
 except Exception:
     pass
 
-# 多模型宿主（WorkBuddy、ZCode、Hermes Agent、Qwen Code）：事件里带当前模型名就按它选角色；认不出的模型（混元、Kimi、GLM……）
+# 多模型宿主（WorkBuddy、ZCode、Hermes Agent、Qwen Code、Kimi Code、OpenCode）：事件里带当前模型名就按它选角色；认不出的模型（混元、Kimi、GLM……）
 # 写给「当前角色」（current），桌宠用正在显示的角色演，不换人。当前角色另外记在 <宿主>-host.json，
 # 桌宠切到这个程序的窗口时按它换角色
-MULTI_MODEL_HOSTS = ("workbuddy", "zcode", "hermes", "qwen")
-# ZCode 默认用智谱的 GLM；Qwen Code 默认用自家的千问。它们只在会话开始时告诉模型名，
+MULTI_MODEL_HOSTS = ("workbuddy", "zcode", "hermes", "qwen", "kimi", "opencode", "trae", "ccgui")
+# ZCode 默认用智谱的 GLM；Qwen Code、Kimi Code 默认用自家的模型。它们只在会话开始时告诉模型名，
 # 之后的事件按会话 id 查当时记下的模型
-HOST_DEFAULT_MODEL = {"zcode": "glm", "qwen": "qwen"}
+# TRAE 的钩子事件里一直没有模型名（2026-11 TRAE CN 3.4 实测），只能按默认：字节自家的豆包
+HOST_DEFAULT_MODEL = {"zcode": "glm", "qwen": "qwen", "kimi": "kimi", "trae": "doubao"}
 characters_dir = app_data / "characters"
 
 
@@ -579,6 +623,8 @@ def character_for_model(model: str):
         return "qwen"
     if "kimi" in m or "moonshot" in m:
         return "kimi"
+    if "doubao" in m:   # 火山方舟的 doubao-seed-…、doubao-1.5-pro-…
+        return "doubao"
     if "grok" in m:   # xAI 的 grok-4.7、OpenRouter 的 x-ai/grok-…
         return "grok"
     if "deepseek" in m:
@@ -605,12 +651,7 @@ def remember_session_model(host: str, fallback: str = "") -> str:
             # 同一宿主的几个会话会同时启动：锁住「读旧表 → 加新项 → 替换」整段。
             # 临时文件也按目标文件命名，不能与 update_sessions 的 .qwen-sessions.json 抢同一路径。
             with open(state_dir / f".{host}-models.lock", "a+b") as lock:
-                if os.name == "nt":
-                    import msvcrt
-                    msvcrt.locking(lock.fileno(), msvcrt.LK_LOCK, 1)
-                else:
-                    import fcntl
-                    fcntl.flock(lock, fcntl.LOCK_EX)
+                _lock(lock)
                 try:
                     try:
                         known = json.loads(path.read_text())
@@ -664,7 +705,7 @@ def installed(c) -> bool:
 # 另外看环境变量里的模型名和接口地址
 SELF_HOSTS = ("claude", "gpt")
 # 宿主名同时也是角色名的：它们的 <名字>-sessions.json 被多会话状态占用，记模型要另开一个文件（见 remember_session_model）
-NAMED_HOSTS = SELF_HOSTS + ("qwen",)
+NAMED_HOSTS = SELF_HOSTS + ("qwen", "kimi")
 if character in SELF_HOSTS:
     host = character
     # 先看事件里的模型名（Claude Code 会话开始时给的、Codex 每条都给的，是实际要用的那个）；
@@ -965,8 +1006,10 @@ ANTIGRAVITY_IGNORE = ("task_boundary", "notify_user", "planner_response", "ask_q
 # AI 停下来问你问题、让你选选项的工具：Claude Code 的 AskUserQuestion、Codex 的 request_user_input、
 # DeepSeek Harness 的 ask_user_question 等
 ASKING_TOOLS = ("askuserquestion", "request_user_input", "ask_user_question", "ask_user", "ask_question", "clarify")
-# Notification 里表示「在等你授权 / 等你填」的类型（Claude Code、Gemini CLI、WorkBuddy）；idle_prompt 是一轮做完后闲着，不算
-ASKING_NOTIFICATIONS = ("permission_prompt", "elicitation_dialog", "toolpermission", "agent_needs_input")
+# Notification 里表示「在等你授权 / 等你填」的类型（Claude Code、Gemini CLI、WorkBuddy；
+# TRAE 另有等你回答、等你看方案文档、等你在浏览器里操作）；idle_prompt 是一轮做完后闲着，不算
+ASKING_NOTIFICATIONS = ("permission_prompt", "elicitation_dialog", "toolpermission", "agent_needs_input",
+                        "ask_user_question", "document_review", "browser_interaction")
 
 
 def pose_for_tool(t: str) -> str:
@@ -978,7 +1021,7 @@ def pose_for_tool(t: str) -> str:
     # Hermes Agent：在本地找文件 / 翻历史会话 / 看终端输出 / 看图，都算看资料（名字里带 search，别当成上网搜）
     if t in ("search_files", "session_search", "read_terminal", "vision_analyze"):
         return "reading"
-    if "view_image" in t or t in ("find_by_name", "zoom_image"):   # zoom_image：Qwen Code 放大看图
+    if "view_image" in t or t in ("find_by_name", "zoom_image", "ls"):   # zoom_image：Qwen Code 放大看图；LS：TRAE 列目录
         return "reading"
     if t in ("read_url_content",) or t.startswith("browser"):
         return "searching"
@@ -1055,7 +1098,9 @@ if arg_event and name == "PostToolUse":
         pose = agy or ("searching" if tool.startswith("browser") else pose_for_tool(tool))
     name = "PreToolUse"  # 让桌宠当作「正在用这个工具」显示，而不是「工具结束、回去思考」
 elif name in ("PermissionRequest",):
-    pose = "asking"  # 等你授权（Codex）
+    pose = "asking"  # 等你授权（Codex、Kimi Code）
+elif name in ("PermissionResult",):
+    pose = "thinking"  # 你点了同意 / 拒绝（Kimi Code）：回去接着干
 elif name in ("Notification",):
     kind = str(event.get("notification_type", "")).lower()
     message = str(event.get("message", "")).lower()
@@ -1203,19 +1248,11 @@ if pose:
 SESSION_KEEP = 10 * 60   # 多久没动静的会话不再记
 
 
-def update_sessions(sid: str, entry) -> None:
-    path = state_dir / f"{character}-sessions.json"
-    with open(state_dir / f".{character}-sessions.lock", "a+") as lock:
-        try:
-            if os.name == "nt":
-                import msvcrt
-                lock.seek(0)
-                msvcrt.locking(lock.fileno(), msvcrt.LK_LOCK, 1)
-            else:
-                import fcntl
-                fcntl.flock(lock, fcntl.LOCK_EX)
-        except Exception:
-            raise  # 没拿到共享会话锁时不能继续读改写，避免覆盖 Cursor 的卡片。
+def update_sessions(sid: str, entry, who: str = "") -> None:
+    who = who or character
+    path = state_dir / f"{who}-sessions.json"
+    with open(state_dir / f".{who}-sessions.lock", "a+") as lock:
+        _lock(lock)  # 拿不到锁就跳过这次会话卡片（外面 except 兜着）：不能拖住 AI，也不能不加锁就改，会覆盖 Cursor 的卡片
         try:
             known = json.loads(path.read_text())
         except Exception:
@@ -1229,13 +1266,33 @@ def update_sessions(sid: str, entry) -> None:
         else:
             known[sid] = entry
         known = {k: v for k, v in known.items() if now - float(v.get("ts", 0)) < SESSION_KEEP}
-        tmp = state_dir / f".{character}-sessions.json"
+        tmp = state_dir / f".{who}-sessions.json"
         tmp.write_text(json.dumps(known))
         tmp.replace(path)
         if os.name == "nt":
             try:
                 lock.seek(0)
                 msvcrt.locking(lock.fileno(), msvcrt.LK_UNLCK, 1)
+            except Exception:
+                pass
+
+
+def retire_session_elsewhere(sid: str) -> None:
+    """同一个会话中途换了模型（ZCode 旧对话里 DeepSeek → GLM、Claude Code 换接口……）就换了角色：
+    把它从别的角色名下删掉。不然旧角色那份还停在「干活中」，最多留 SESSION_KEEP，多桌宠会同时冒出新旧两只。
+    只删同一个客户端记的条目；宿主自己记模型的表（<宿主>-sessions.json，值是模型名字符串）不是会话卡片，不碰"""
+    for path in state_dir.glob("*-sessions.json"):
+        who = path.name[:-len("-sessions.json")]
+        if who == character or who.startswith("."):
+            continue
+        try:
+            known = json.loads(path.read_text())
+        except Exception:
+            continue
+        old = known.get(sid) if isinstance(known, dict) else None
+        if isinstance(old, dict) and old.get("client") == client:
+            try:
+                update_sessions(sid, None, who)
             except Exception:
                 pass
 
@@ -1249,8 +1306,10 @@ if session_id and (pose or name == "SessionEnd"):
                          "commandPreview": state.get("commandPreview"), "commandPreviewAt": state.get("commandPreviewAt")})
     except Exception:
         pass
+    if name != "SessionEnd":
+        retire_session_elsewhere(session_id)
 
-ledger("shown", f"{character} {pose}") if pose else ledger("dropped", "unknown-event")
+ledger("shown", f"{character} {pose}") if pose else ledger("dropped", "model-only" if name == "ModelChanged" else "unknown-event")
 
 _event_lock.close()  # 自动启动可能查父进程 / 等系统响应，不让下一条钩子等这一步。
 
