@@ -331,7 +331,7 @@ extension App {
             DispatchQueue.main.async {
                 self.agyPort = (pid, port)
                 done(true)
-                guard self.defaults.bool(forKey: "agyQuota") else { return }
+                guard defaults.bool(forKey: "agyQuota") else { return }
                 self.agyLast = (q, Date())
                 self.agyLiveFromCli = false
                 self.quotaJS("gemini", "setQuota('gemini', \(arg))")
