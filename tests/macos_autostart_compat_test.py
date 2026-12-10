@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 import tempfile
 import time
+from types import SimpleNamespace
 import unittest
 from unittest import mock
 
@@ -19,7 +20,8 @@ class MacAutoStartCompatibility(unittest.TestCase):
                 root = Path(temporary)
                 if marker is not None:
                     (root / "native-bundle-id").write_text(marker)
-                scope = dict(app_data=root, state_dir=root / "state", os=os, time=time)
+                scope = dict(app_data=root, state_dir=root / "state", os=os, time=time,
+                             sys=SimpleNamespace(platform="darwin"))
                 exec(compile(module, str(source), "exec"), scope)
                 with mock.patch("subprocess.Popen") as launch:
                     scope["ensure_pet"]()

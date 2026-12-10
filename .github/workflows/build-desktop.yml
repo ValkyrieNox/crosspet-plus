@@ -61,10 +61,21 @@ jobs:
       - run: npm run test:plus
       - run: dotnet run --project tests/windows/LogicTests -c Release
       - run: npm run build:win
+      - name: Package the Windows Setup installer
+        shell: pwsh
+        run: |
+          if (!(Get-Command ISCC.exe -ErrorAction SilentlyContinue) -and
+              !(Test-Path (Join-Path "${env:ProgramFiles(x86)}" 'Inno Setup 6\ISCC.exe'))) {
+            choco install innosetup -y --no-progress
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+          ./tools/build-windows-setup.ps1 -Output (Join-Path $PWD 'build')
       - uses: actions/upload-artifact@v4
         with:
           name: CrossPet-Plus-Windows-native
-          path: build/CrossPet-Windows.zip
+          path: |
+            build/CrossPet-Windows.zip
+            build/CrossPet-Windows-Setup.exe
           if-no-files-found: error
   release:
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')

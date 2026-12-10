@@ -19,10 +19,12 @@ extension App {
         ("cursor", "Cursor", "按当前模型换角色；认不出的模型由当前角色来演"),
         ("ccgui", "CC GUI", "一次接入所有 CLI；按当前模型换角色；完全退出再打开 CC GUI 生效"),
         ("qwen", "Qwen Code（阿里）", "按当前模型换角色；新开的会话生效"),
+        ("qoder", "Qoder（阿里）", "桌面版和命令行都有效；按当前模型换角色，认不出的模型由千问来演；新开的对话生效"),
         ("kimi", "Kimi Code（月之暗面）", "按会话的模型换角色；新开的会话生效。Kimi 客户端没有接口，切到它时换成 Kimi"),
         ("grok", "Grok Build（xAI）", "新开的会话生效；新文件夹第一次用要在 Grok 里 /hooks-trust 信任一次"),
         ("opencode", "OpenCode V2", "按当前模型换角色；重开或重载插件后生效"),
         ("trae", "TRAE（字节）", "默认由豆包来演；还要在 TRAE 设置 → Hooks 里打开「已配置的 Hooks」"),
+        ("minimax", "MiniMax Code", "按当前模型换角色，默认由 MiniMax 来演；新开的对话生效"),
     ]
     var integrateScript: URL? {
         let url = Bundle.main.resourceURL!.appendingPathComponent("tools/integrate.py")
@@ -67,7 +69,7 @@ extension App {
     // 钩子 / 插件每收到一条事件就在状态目录写 seen-<名字>（时间戳）。状态目录 /tmp 重启会清空，所以桌宠把读到的最新时间存进设置。
     // 设置里据此标出「接上了但从没收到过消息」，反馈里也带着
     static let seenKeys = ["claude-hooks": "claude", "claude-mod": "claude-mod", "codex": "gpt", "deepseek": "deepseek", "gemini": "gemini",
-                           "antigravity": "antigravity", "workbuddy": "workbuddy", "zcode": "zcode", "hermes": "hermes", "qwen": "qwen", "kimi": "kimi", "cursor": "cursor", "grok": "grok", "opencode": "opencode", "trae": "trae", "ccgui": "ccgui"]
+                           "antigravity": "antigravity", "workbuddy": "workbuddy", "zcode": "zcode", "hermes": "hermes", "qwen": "qwen", "qoder": "qoder", "kimi": "kimi", "cursor": "cursor", "grok": "grok", "opencode": "opencode", "trae": "trae", "ccgui": "ccgui", "minimax": "minimax"]
     var lastSeen: [String: Double] {
         get { (defaults.dictionary(forKey: "seen") as? [String: Double]) ?? [:] }
         set { defaults.set(newValue, forKey: "seen") }
@@ -147,13 +149,13 @@ extension App {
                 .split(separator: "\n").filter { !$0.contains("已备份") }.joined(separator: "\n")
             alert.alertStyle = code != 0 || missing ? .warning : .informational
             NSApp.activate(ignoringOtherApps: true)
-            alert.runModal()
+            _ = alert.runInLanguage()
             self?.refreshIntegrated()
         }
     }
 
     func pushSettings() {
-        guard settingsWeb != nil || charactersWeb != nil else { return }
+        guard settingsWeb != nil else { return }
         // 当前角色以桌宠页面里正在演的为准（启动时外壳会先从 UserDefaults 恢复上次的角色，见 didFinish）
         web.evaluateJavaScript("charId") { [weak self] r, _ in
             guard let self else { return }
@@ -161,7 +163,7 @@ extension App {
             if self.currentId == nil, let id = r as? String, self.characterIds.contains(id) { self.currentId = id }
             guard let data = try? JSONSerialization.data(withJSONObject: self.settingsState()),
                   let text = String(data: data, encoding: .utf8) else { return }
-            for v in [self.settingsWeb, self.charactersWeb].compactMap({ $0 }) { v.evaluateJavaScript("setState(\(text))", completionHandler: nil) }
+            self.settingsWeb?.evaluateJavaScript("setState(\(text))", completionHandler: nil)
         }
     }
 
@@ -194,6 +196,8 @@ extension App {
                 if let s = value as? String, ["own", "all"].contains(s) { defaults.set(s, forKey: "minisFrom"); js("setMinisFrom(\(quote(s)))") }
             case "aura":
                 if let mode = value as? String, ["auto", "on", "off"].contains(mode) { defaults.set(mode, forKey: "auraMode"); js("setAuraMode(\(quote(mode)))") }
+            case "appClick":
+                if let s = value as? String, ["off", "double", "single"].contains(s) { defaults.set(s, forKey: "appClick") }
             case "followApps":
                 defaults.set(value as? Bool ?? true, forKey: "followApps")
             case "followEvents":
@@ -208,6 +212,12 @@ extension App {
                 if (value as? Bool ?? false) != defaults.bool(forKey: "agyQuota") { toggleAntigravityQuota() }
             case "hideHotkey":
                 if let v = value as? String { defaults.set(v, forKey: "hideHotkey"); registerHotKey() }
+            case "language":
+                if let v = value as? String, ["auto", "zh-Hans", "zh-Hant", "en"].contains(v) {
+                    defaults.set(v, forKey: "language"); js("setLanguage(\(quote(Lang.current)))"); companionsJS("setLanguage(\(quote(Lang.current)))")
+                    settingsWindow?.title = Lang.t("CrossPet 设置")
+                    statusItem?.button?.toolTip = Lang.t("CrossPet：单击把她叫到最前面，右键打开菜单")
+                }
             case "powerSave":
                 let on = value as? Bool ?? false
                 defaults.set(on, forKey: "powerSave"); js("setPowerSave(\(on))")
@@ -267,6 +277,8 @@ extension App {
             js("setName(\(quote(id)), \(quote(displayNames[id] ?? id)))")
             companionsJS("setName(\(quote(id)), \(quote(displayNames[id] ?? id)))")
             pushSettings()
+        case "feedback":   // 反馈页的 get / collect / send（App+Feedback.swift）
+            if let m = msg["msg"] { handleFeedback(m) }
         case "action":
             switch msg["name"] as? String {
             case "update": selfUpdate()
@@ -276,8 +288,6 @@ extension App {
             case "openData": NSWorkspace.shared.open(root)
             case "openReleases": NSWorkspace.shared.open(URL(string: "https://github.com/lokicorvus/crosspet/releases")!)
             case "devConsole": openDevConsole()
-            case "feedback": openFeedback()
-            case "characterWindow": openCharacterPage()
             default: break
             }
             pushSettings()

@@ -23,17 +23,19 @@ ADAPTERS = {
 }
 
 
-# User-requested command previews, Antigravity compatibility and quota layout
-# adaptations are pinned as complete files. Further edits still fail the audit.
+# Plus-specific adaptations are pinned as complete files.
 APPROVED_SOURCE_BLOBS = {
-    "app/windows/src/Pet.Companions.cs": "3d2accc672536e02b36e15b14f63d03ace271dc0",
-    "app/windows/src/Pet.Settings.cs": "7cc277c4b2c78ad2e704bb22df20ebf2e47353f0",
-    "app/windows/src/Companion.cs": "09193e56b8cb8f89b92e290f408e52eb8f56a968",
-    "app/windows/src/AntigravityQuota.cs": "834a78da2d872308bd35984097d753cf899b5f73",
+    "app/windows/src/Pet.Companions.cs": "d3fe8a6c9f28ef2a2bd08aa4edac3c96d7416348",
+    "app/windows/src/Pet.Settings.cs": "06cb897d936b0623a3340a4d7e5fe1c3ea893f88",
+    "app/windows/src/Companion.cs": "ccd8974716d2f7e0103ba2c354e72e57284271ac",
+    "app/windows/src/AntigravityQuota.cs": "6b99873cf697c7d534cb308fda0f9f38259cd9db",
     "app/web/quota-bars.js": "0b285175c4db4d2d5c8cab87fa699ae56e4636d5",
-    "app/web/index.html": "338f6767512b36da77c7ffff7e1748267738d713",
-    "app/web/settings.html": "01a720bc652de8892c4dad5267a0dfab6de0a1cb",
+    "app/web/index.html": "3c538d6ebd80c30020ec84582dcb4839f7f3eeaa",
+    "app/web/settings.html": "7263cdba8169ae5fcd1494d921df917b89b89992",
     "app/web/effects.js": "e1b6de428a6f57bc35fd2c73e0e62d93e51e22bb",
+    "app/web/en.js": "b6cbb77b56b17967a23d7c9d2f87acaf37ab2c60",
+    "tools/build-windows-setup.ps1": "50e0daf420ab28410f79b7b5c135ef6b7dacd25d",
+    "tools/character.py": "42b11d401ef7242b0c1c874bbdbc5aecd80711a8",
 }
 
 
@@ -65,24 +67,9 @@ def main():
         approved = APPROVED_SOURCE_BLOBS.get(relative)
         if approved and hashlib.sha1(b"blob " + str(len(data)).encode() + b"\0" + data).hexdigest() == approved:
             continue
-        if relative == "app/web/index.html":
-            # The Mac bridge added only a backend-disconnection cleanup entry.
-            # All original animation, input, timer and task code stays identical.
-            text = data.decode()
-            marker = "// A disconnected Plus backend must not leave an asking pose"
-            if marker in text:
-                start = text.index(marker)
-                end = text.index("function applyClientState", start)
-                text = text[:start] + text[end:]
-            data = text.encode()
-        elif relative == "app/windows/src/Pet.Integrations.cs":
+        if relative == "app/windows/src/Pet.Integrations.cs":
             data = data.replace(b'Open($"https://github.com/{Repo}/releases")',
                                 b'Open("https://github.com/lokicorvus/crosspet/releases")')
-        elif relative == "app/windows/src/Native.cs":
-            data = data.replace(
-                b'            // Inserting after a topmost foreground window promotes us back\n'
-                b'            // into its band (e.g. LockApp). Stay in the normal band instead.\n', b'')
-            data = data.replace(b'(GetWindowLong(front, GWL_EXSTYLE) & 0x8) == 0 && ', b'')
         elif relative in ADAPTERS:
             continue
         actual = hashlib.sha1(b"blob " + str(len(data)).encode() + b"\0" + data).hexdigest()

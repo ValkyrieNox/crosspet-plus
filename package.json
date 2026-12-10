@@ -1,6 +1,6 @@
 {
   "name": "crosspet-plus-workspace",
-  "version": "1.4.1-plus.1",
+  "version": "1.4.3-plus.1",
   "private": true,
   "description": "Original CrossPet desktop app with a Clawd task, approval and remote service",
   "license": "AGPL-3.0-only",
@@ -12,6 +12,7 @@
     "test": "npm --prefix desktop test && npm run test:plus",
     "build:win": "node scripts/build-windows.cjs",
     "build:win:dir": "node scripts/build-windows.cjs --dir",
+    "build:win:setup": "npm run build:win:dir && powershell -NoProfile -ExecutionPolicy Bypass -File tools/build-windows-setup.ps1",
     "build:service:win": "npm run prepare:desktop && npm --prefix desktop run build:win:dir",
     "build:mac": "node scripts/build-macos.cjs",
     "build:mac:dir": "node scripts/build-macos.cjs --dir",

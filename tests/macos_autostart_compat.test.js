@@ -20,7 +20,8 @@ for (const marker of [null, "com.valkyrienox.crosspet-plus.native", "invalid.oth
       } },
       process: { run: async args => { calls.push(args); return { exitCode: 1 }; } },
     };
-    const context = vm.createContext({ engine, stateDir: async () => "/test-state", appStartedAt: async () => 0 });
+    const context = vm.createContext({ engine, dataDir: async () => "/test-home",
+      stateDir: async () => "/test-state", appStartedAt: async () => 0, process: { platform: "darwin" } });
     vm.runInContext("let lastEnsure = 0;\n" + fn, context);
     await vm.runInContext("ensurePet(engine)", context);
     assert.equal(calls.at(-1).at(-1), expected);

@@ -1,12 +1,13 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # Remove both integrations before delegating native resource removal.
-param([switch]$Interactive)
+param([switch]$Interactive, [string]$Target, [switch]$CleanupOnly)
 $ErrorActionPreference='Stop'
 try {
   if (Get-Process -Name 'CrossPet','CrossPet Plus','Clawd on Desk' -ErrorAction SilentlyContinue) {
     throw 'Quit CrossPet / CrossPet Plus / Clawd on Desk from their tray menus first.'
   }
-  $root=Join-Path $env:LOCALAPPDATA 'Programs\CrossPet'
+  if ($Target -and -not $CleanupOnly) { throw 'Use Windows Settings to uninstall a custom installation.' }
+  $root=if ($Target) { [IO.Path]::GetFullPath($Target) } else { Join-Path $env:LOCALAPPDATA 'Programs\CrossPet' }
   $runtime=Join-Path $root 'runtime\CrossPet Plus.exe'
   $cleanup=Join-Path $root 'runtime\resources\app.asar.unpacked\hooks\cleanup-integrations.js'
   if ((Test-Path -LiteralPath $runtime) -and (Test-Path -LiteralPath $cleanup)) {
@@ -23,9 +24,7 @@ try {
   $nativeUninstall=Join-Path $PSScriptRoot 'uninstall-upstream.ps1'
   if (-not (Test-Path -LiteralPath $nativeUninstall)) { throw 'Missing native uninstaller.' }
   $text=[IO.File]::ReadAllText($nativeUninstall)
-  # Original upstream removal remains intact, with forced process termination
-  # replaced by a stop-before-uninstall guard in the packaged copy.
-  & ([scriptblock]::Create($text)) -Interactive:$Interactive
+  & ([scriptblock]::Create($text)) -Interactive:$Interactive -Target $Target -CleanupOnly:$CleanupOnly
 } catch {
   Write-Error $_
   exit 1

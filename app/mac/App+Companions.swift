@@ -35,14 +35,18 @@ extension App {
     /// 窗口左右两边各有一截透明边（画布比人物、名牌、额度条都宽）：排不下时左右相邻的窗口可以压着这截排。
     /// 量过（11-03）：人物左右各空 15%–19%，最宽的 Grok（斧头）一边只空 4.5%；两只相对的两边加起来都够 13%
     static let sideShare: CGFloat = 0.065
-    /// 比重叠用的部分：去掉气泡空白、再去掉左右两截透明边
-    static func core(_ r: NSRect) -> NSRect { body(r).insetBy(dx: r.width * sideShare, dy: 0) }
+    /// 人多、屏幕放不下时再紧两档（#59：2560×1600、150%、9 只时每排要放 5 只）。画布里人物左右各空 15%–19%，最紧那档两只的空白边差不多刚好挨上；
+    /// 带道具的（Grok 的斧头）会压到旁边那只一点，比整只叠上去好
+    static let sideShares: [CGFloat] = [0, sideShare, 0.12, 0.16, 0.19]
+    /// 比重叠用的部分：去掉气泡空白、再去掉左右两截透明边（按最紧那档算，不然紧排的格子会被当成叠着）
+    static func core(_ r: NSRect) -> NSRect { body(r).insetBy(dx: r.width * sideShares.last!, dy: 0) }
 
     /// 纯计算（tests/companion_place_probe.sh 测），屏幕点、y 向上：count 只额外桌宠各放哪。
     /// 先排主桌宠左边（由近到远），左边放不下放右边，再放不下往上一排（上面的排里主桌宠正上方先放），还不够往下一排；
     /// 每个格子都整个在 visible 里、两两不重叠、不压着主桌宠。
     /// 整窗口排不下（比如笔记本屏幕只放得下一排）：上下两排改成压着下面那排顶上的气泡空白排，人物照样不重叠；
-    /// 还不够，左右相邻的再压着两边的透明边排（11-03：笔记本上主桌宠在中间时左边 618 点放两列差 2 点，第 5、6 只叠到了前面那只上），再不够才叠着放。
+    /// 还不够，左右相邻的再压着两边的透明边排（11-03：笔记本上主桌宠在中间时左边 618 点放两列差 2 点，第 5、6 只叠到了前面那只上），
+    /// 每档都先和主桌宠对齐排，排不下再贴着屏幕左边、右边排（#59：和主桌宠对齐时两边各剩半格，整列浪费掉），再不够才叠着放。
     /// 格子不够（屏幕太小）时剩下的叠在已有的格子上，照样夹在 visible 里
     static func companionSlots(main: NSRect, count: Int, size: NSSize, visible vf: NSRect) -> [NSRect] {
         guard count > 0, size.width > 0, size.height > 0 else { return [] }
@@ -53,8 +57,19 @@ extension App {
         // tuck：上下排可以压着的那截（0 = 整窗口不重叠）。往上一排压着第一排和主桌宠的气泡空白，主桌宠正上方那格才不压着她
         // side：左右相邻压着的那截（0 = 不压）
         var side: CGFloat = 0
+        // edge：0 和主桌宠对齐；1 贴屏幕左边、2 贴屏幕右边一格一格排（压着主桌宠的格子由 keep 去掉）
+        var edge = 0
         func row(_ y: CGFloat, center: Bool) -> [NSRect] {
             var out: [NSRect] = []
+            if edge != 0 {
+                var k: CGFloat = 0
+                while true {
+                    let x = edge == 1 ? vf.minX + k * (w - side) : vf.maxX - w - k * (w - side)
+                    guard x >= vf.minX - 0.01 && x + w <= vf.maxX + 0.01 else { break }
+                    out.append(NSRect(x: x, y: y, width: w, height: h)); k += 1
+                }
+                return out
+            }
             if center { out.append(NSRect(x: main.minX, y: y, width: w, height: h)) }
             var x = main.minX - w + side
             while x >= vf.minX - 0.01 { out.append(NSRect(x: x, y: y, width: w, height: h)); x -= w - side }
@@ -89,8 +104,8 @@ extension App {
         }
         let tight = h * bubbleShare
         var cands = layout(tuck: 0)
-        for s in [0, w * 2 * sideShare] {
-            side = s
+        for (s, e) in sideShares.flatMap({ s in [0, 1, 2].map { (s, $0) } }) {
+            side = w * 2 * s; edge = e
             for next in [{ layout(tuck: 0) }, { layout(tuck: tight) }, { grid(tuck: 0, fromTop: false) }, { grid(tuck: tight, fromTop: false) },
                          { grid(tuck: 0, fromTop: true) }, { grid(tuck: tight, fromTop: true) }] where cands.count < count {
                 let more = next()
@@ -240,9 +255,19 @@ extension App {
     }
 
     /// 主桌宠页面的网页进程崩了：额外那几只没人管了（不会再收到列表、状态），全部关掉，重新载入主桌宠页面，
-    /// 载入完（didStartProvisionalNavigation / didFinish）照常对齐。开关关着、也没有额外窗口时和以前一样什么都不做
+    /// 载入完（didStartProvisionalNavigation / didFinish）照常对齐。
+    /// 只开一只时以前什么都不做：页面空白、她就不见了，只剩菜单栏图标（1.4.1 用户反馈「闪退」，崩溃报告 0 份）。现在也重新载入；
+    /// 一分钟里崩到第 4 次就不再载入，免得一直崩一直载
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
-        guard webView === web, multiPetsOn || !companions.isEmpty || !leavingCompanions.isEmpty else { return }
+        guard webView === web else { return }
+        let now = Date()
+        pageCrashes = pageCrashes.filter { now.timeIntervalSince($0) < 60 } + [now]
+        guard pageCrashes.count <= 3 else { appLog("桌宠页面的网页进程一分钟里退出了 \(pageCrashes.count) 次，不再重新载入"); return }
+        guard multiPetsOn || !companions.isEmpty || !leavingCompanions.isEmpty else {
+            appLog("桌宠页面的网页进程退出了，重新载入")
+            web.reload()
+            return
+        }
         appLog("桌宠页面的网页进程退出了，关掉额外的桌宠、重新载入")
         for c in Array(companions.values) + leavingCompanions { c.close() }
         pageGathering = false
@@ -327,7 +352,7 @@ extension App {
 
     /// 额外那只的外观设置（共用的那几项）。合并额度表只在主桌宠身上，所以她的关着
     var companionLookJS: String {
-        "setAuraMode(\(quote(auraMode))); setShowName(\(showName)); setShowMinis(\(showMinis)); setMinisFrom(\(quote(minisFrom))); setAgyQuotaMode(\(quote(agyQuotaMode))); setPowerSave(\(powerSave)); setNeverSleep(\(noSleep)); setQuotaAggregate(false); setPeakStyle(\(quote(peakStyle))); setQuotaStyle(\(quote(quotaStyle)))"
+        "setLanguage(\(quote(Lang.current))); setAuraMode(\(quote(auraMode))); setShowName(\(showName)); setShowMinis(\(showMinis)); setMinisFrom(\(quote(minisFrom))); setAgyQuotaMode(\(quote(agyQuotaMode))); setPowerSave(\(powerSave)); setNeverSleep(\(noSleep)); setQuotaAggregate(false); setPeakStyle(\(quote(peakStyle))); setQuotaStyle(\(quote(quotaStyle)))"
     }
 
     func companionsJS(_ code: String) { (Array(companions.values) + leavingCompanions).forEach { $0.js(code) } }
@@ -457,18 +482,32 @@ extension App {
     /// （和钩子写的接入名一致）。同一个程序里可能跑着好几个模型的角色（Codex 接了 DeepSeek 接口就是 deepseek@codex），
     /// 所以每个客户端都和所有角色配一遍
     func runningKeys() -> [String] {
-        var clients = Set<String>()
-        for a in NSWorkspace.shared.runningApplications {
-            guard let b = a.bundleIdentifier else { continue }
-            if b == Self.claudeDesktopBundle { clients.insert("claude-desktop") }
-            // 新的「ChatGPT」就是改了名的 Codex 程序（包名还是 com.openai.codex）；旧的聊天版改叫 ChatGPT Classic（com.openai.chat），里面没有 Codex、
-            // 普通聊天也没接入，但开着时也算 codex：和 Codex 算同一只，不然「程序开着就在」时多一只永远不动的 GPT
-            else if b == "com.openai.codex" || b == "com.openai.chat" { clients.insert("codex") }
-            else if b == "com.google.antigravity" { clients.insert("antigravity") }
-            else if let host = hostApp(b) { clients.insert(host) }
-            else if let ch = appToCharacter[b] { clients.insert(ch) }
-        }
+        let clients = runningClients()
         return clients.flatMap { cl in characterIds.map { "\($0)@\(cl)" } }.sorted()
+    }
+
+    func runningClients() -> Set<String> {
+        Set(NSWorkspace.shared.runningApplications.filter { !$0.isTerminated }.compactMap { $0.bundleIdentifier.flatMap(clientOf) })
+    }
+
+    func clientOf(_ b: String) -> String? {
+        if b == Self.claudeDesktopBundle { return "claude-desktop" }
+        // 新的「ChatGPT」就是改了名的 Codex 程序（包名还是 com.openai.codex）；旧的聊天版改叫 ChatGPT Classic（com.openai.chat），里面没有 Codex、
+        // 普通聊天也没接入，但开着时也算 codex：和 Codex 算同一只，不然「程序开着就在」时多一只永远不动的 GPT
+        if b == "com.openai.codex" || b == "com.openai.chat" { return "codex" }
+        if b == "com.google.antigravity" { return "antigravity" }
+        return hostApp(b) ?? appToCharacter[b]
+    }
+
+    /// 桌面 AI 程序整个关掉了（同一个客户端的程序一个都不剩，#60）：告诉主桌宠和额外那几只的页面（clientQuit），
+    /// 它最后那份还在干活的状态当成这一轮结束，她马上回待机。以前不会再有「结束」事件，要等 3～10 分钟兜底。单只、多只都看
+    @objc func appTerminated(_ note: Notification) {
+        guard ready, let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
+              let b = app.bundleIdentifier, let client = clientOf(b), !runningClients().contains(client) else { return }
+        appLog("程序关掉了：\(client)，还没结束的状态当作结束")
+        let code = "clientQuit(\(quote(client)))"
+        js(code)
+        for c in companions.values { c.js(code) }
     }
 
     func pushRunning(force: Bool = false) {

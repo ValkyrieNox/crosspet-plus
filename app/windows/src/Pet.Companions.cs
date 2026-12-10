@@ -35,6 +35,8 @@ namespace CrossPet
         readonly Dictionary<string, string> sessionsText = new Dictionary<string, string>();
         string sentRunning;
         bool runningInFlight;
+        HashSet<string> presentClients;   // 上次看到在跑的桌面 AI 客户端（WatchClientQuit）
+        bool quitScanInFlight;
 
         static bool MultiPetsOn => Store.Flag("multiPets");
         static string PetsRest => Store.Settings.TryGetValue("petsRest", out var v) && (v as string == "stay" || v as string == "open") ? (string)v : "auto";
@@ -306,7 +308,7 @@ namespace CrossPet
 
         /// <summary>额外那只的外观设置（共用的那几项）。合并额度表只在主桌宠身上，所以她的关着</summary>
         internal string CompanionLookJs =>
-            $"setAuraMode({Q(AuraMode)}); setShowName({(ShowName ? "true" : "false")}); setShowMinis({(ShowMinis ? "true" : "false")}); setMinisFrom({Q(MinisFrom)}); setAgyQuotaMode({Q(AgyQuotaMode)}); setPowerSave({(PowerSave ? "true" : "false")}); setNeverSleep({(NoSleep ? "true" : "false")}); setQuotaAggregate(false); setPeakStyle({Q(PeakStyle)}); setQuotaStyle({Q(QuotaStyle)})";
+            $"setLanguage({Q(Lang.Current)}); setAuraMode({Q(AuraMode)}); setShowName({(ShowName ? "true" : "false")}); setShowMinis({(ShowMinis ? "true" : "false")}); setMinisFrom({Q(MinisFrom)}); setAgyQuotaMode({Q(AgyQuotaMode)}); setPowerSave({(PowerSave ? "true" : "false")}); setNeverSleep({(NoSleep ? "true" : "false")}); setQuotaAggregate(false); setPeakStyle({Q(PeakStyle)}); setQuotaStyle({Q(QuotaStyle)})";
 
         void CompanionsJs(string code) { foreach (var c in AllCompanions) c.Js(code); }
 
@@ -435,7 +437,7 @@ namespace CrossPet
         {
             var exe = Native.ForegroundExe();
             if (exe == "") return new Dictionary<string, object> { ["kind"] = "other" };
-            if (exe == "crosspet.exe") return new Dictionary<string, object> { ["kind"] = "ours" };   // 设置、换角色、反馈窗口（桌宠窗口从不拿焦点）
+            if (exe == "crosspet.exe") return new Dictionary<string, object> { ["kind"] = "ours" };   // 设置窗口（桌宠窗口从不拿焦点）
             var match = ForegroundMatch(exe);
             if (!string.IsNullOrWhiteSpace(match))
             {
@@ -475,13 +477,63 @@ namespace CrossPet
                     var exe = p.ProcessName + ".exe";
                     if (!byExe.TryGetValue(exe, out var mapped)) continue;
                     var name = exe.ToLowerInvariant();
-                    var client = RunningClient.Of(name, mapped, name == "claude.exe" && p.MainWindowHandle != IntPtr.Zero);
+                    var hasWin = p.MainWindowHandle != IntPtr.Zero;
+                    if (AntigravityQuota.IsProbeProcess(p.Id, name, hasWin)) continue;
+                    var client = RunningClient.Of(name, mapped, name == "claude.exe" && hasWin);
                     if (client != null) clients.Add(client);
                 }
                 catch { }
                 finally { p.Dispose(); }
             }
             return clients.SelectMany(cl => characterIds.Select(id => id + "@" + cl)).OrderBy(k => k, StringComparer.Ordinal).ToList();
+        }
+
+        /// <summary>桌面 AI 程序整个关掉了（它的进程一个都没了，#60）：告诉主桌宠和额外那几只的页面（clientQuit），
+        /// 它最后那份还在干活的状态当成这一轮结束，她马上回待机。以前不会再有「结束」事件，要等 3～10 分钟兜底。
+        /// 单只、多只都看（每 3 秒，Start 里）。这里不看有没有窗口：Claude 桌面缩到托盘时没窗口，但还在干活</summary>
+        async void WatchClientQuit()
+        {
+            if (!ready || quitScanInFlight) return;
+            quitScanInFlight = true;
+            try
+            {
+                var map = Store.ReadJson(Store.AppMap);
+                var now = await Task.Run(() => PresentClients(map));
+                var quit = RunningClient.Quit(presentClients, now);
+                presentClients = now;
+                if (!ready) return;
+                foreach (var cl in quit)
+                {
+                    Store.Log("程序关掉了：" + cl + "，还没结束的状态当作结束");
+                    var code = $"clientQuit({Q(cl)})";
+                    Js(code);
+                    CompanionsJs(code);
+                }
+            }
+            catch (Exception e) { Store.Log("看程序关没关失败 " + e.Message); }
+            finally { quitScanInFlight = false; }
+        }
+
+        static HashSet<string> PresentClients(Dictionary<string, object> map)
+        {
+            var clients = new HashSet<string>();
+            if (map == null) return clients;
+            var byExe = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var kv in map) if (kv.Value is string v && !string.IsNullOrWhiteSpace(v)) byExe[kv.Key] = v;
+            foreach (var p in Process.GetProcesses())
+            {
+                try
+                {
+                    var exe = p.ProcessName + ".exe";
+                    if (!byExe.TryGetValue(exe, out var mapped)) continue;
+                    var name = exe.ToLowerInvariant();
+                    if (AntigravityQuota.IsProbeProcess(p.Id, name, p.MainWindowHandle != IntPtr.Zero)) continue;
+                    if (RunningClient.Of(name, mapped, true) is string client) clients.Add(client);
+                }
+                catch { }
+                finally { p.Dispose(); }
+            }
+            return clients;
         }
 
         /// <summary>每 5 秒（Start 里）和开始转发时：变了才发</summary>

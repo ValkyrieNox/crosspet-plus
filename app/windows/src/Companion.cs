@@ -213,6 +213,8 @@ namespace CrossPet
             {
                 pet.CloseNotebook();   // 在她身上按下：小本子先收起
                 // 拖窗口要进系统的移动循环（松手才返回）：排到网页控件的回调返回之后
+                if (Host.HandleAppClick(pointer, Character, m.TryGetValue("onPet", out var onPet) && true.Equals(onPet),
+                    () => pet.ActivateDesktopApp(Character, Client, Js))) return;
                 if (pointer == "drag") ui.BeginInvoke(new Action(Drag));
                 else if (pointer == "click")
                     Js($"handleClick('pat', {Pet.Num(Convert.ToDouble(m["x"]))}, {Pet.Num(Convert.ToDouble(m["y"]))})");
@@ -250,7 +252,7 @@ namespace CrossPet
             Client = newClient; Quota = newQuota; Label = newLabel;
             if (!ready) return;
             if (roleChanged) Js($"setRole('companion', {RoleInfoJson})");   // 页面按新的 label 改小字
-            if (characterChanged) Js($"setCharacter({Pet.Q(Character)})");   // 噗一下换成她、说登场招呼
+            if (characterChanged) Js($"setCharacter({Pet.Q(Character)}, true)");   // 噗一下换成她。只有和主桌宠对调才会走到这里：她是被换下来的，不是新来的，不说登场招呼
             if (clientChanged) pet.FeedCompanion(this);
             else if (quotaChanged)
             {
@@ -386,6 +388,7 @@ namespace CrossPet
             }
             menu.Items.Add(new Forms.ToolStripSeparator());
             Add("设置…", () => pet.OpenSettingsFromCompanion());
+            Lang.Menu(menu.Items);
             // 和主桌宠一样：窗口从不拿焦点，菜单收不到「失去焦点」，鼠标在菜单外面按下就自己关
             var watch = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(50) };
             watch.Tick += (_, ___) => { if (Forms.Control.MouseButtons != Forms.MouseButtons.None && !MenuCovers(menu, Forms.Cursor.Position)) menu.Close(); };
@@ -451,6 +454,23 @@ namespace CrossPet
 
         /// <summary>重新放到最顶层（主桌宠 Raise 时一起）</summary>
         public void Raise() { if (!closed && !concealedShown && Host.Topmost && hwnd != IntPtr.Zero) Native.BringToTop(hwnd); }
+
+        /// <summary>主桌宠每次轮询叫一次：该置顶却被清掉了真实置顶位就补回来（见 ZOrderRule.Reraise）</summary>
+        public void KeepTopmost()
+        {
+            if (closed || hwnd == IntPtr.Zero) return;
+            if (ZOrderRule.Reraise(Host.Topmost, concealedShown, Native.IsTopmost(hwnd)))
+            {
+                var owners = Pet.ReraiseLogDue($"额外那只（{Id}）") ? Native.DescribeOwners(hwnd) : null;   // 补之前的样子
+                var result = Host.RestoreTopmost();
+                Pet.LogReraise($"额外那只（{Id}）", detail: $"{result}；{owners}");
+            }
+            else if (ZOrderRule.Lower(Host.Topmost, concealedShown, Native.IsTopmost(hwnd)))
+            {
+                Native.DropFromTop(hwnd);
+                Pet.LogReraise($"额外那只（{Id}）", lower: true);
+            }
+        }
 
         /// <summary>全屏隐藏、快捷键隐藏、显示层级跟着主桌宠（Pet.SyncCompanionWindows 调）：藏起来用「隐身」（不透明度 0、鼠标穿透、取消置顶），
         /// 和主桌宠的 SetConcealed 一样不 Hide / Show</summary>

@@ -6,6 +6,8 @@
 
 ![CrossPet 角色](docs/images/characters.webp)
 
+当前原版基线为 CrossPet 1.4.3。新版设置支持简体中文、繁体中文和英文，角色可双击打开对应 AI 应用，并增加 MiniMax 角色和 MiniMax Code、Qoder 接入。原版 Linux 实验版可从源码运行，详见 [原版说明](README-CROSSPET-UPSTREAM.md)。
+
 原生桌宠基于 CrossPet 1.4.1，包含迷你小帮手、豆包角色、群星 GPT 皮肤，以及 OpenCode、TRAE 和 CC GUI 的原生接入。原版功能详见 [CrossPet 上游说明](README-CROSSPET-UPSTREAM.md)。
 
 ## 功能来源
@@ -50,6 +52,8 @@ npm run build:win       # 同时生成完整 zip
 ```
 
 产物为 `build/windows/CrossPet/` 与 `build/CrossPet-Windows.zip`。嵌入式 Python 固定版本并核对 SHA-256。解压后运行 `install.cmd`；从源码安装也可在 PowerShell 运行 `scripts/install-windows.ps1 -Start`。安装前从托盘退出旧版，安装器不会强杀进程，会备份配置并逐文件核对复制结果，保留旧安装用于回退。
+
+在 Windows 上安装 Inno Setup 后可运行 `npm run build:win:setup`，生成 `build/windows-setup/CrossPet-Windows-Setup.exe`。Setup 安装器支持自选目录，更新沿用安装时选择的目录。
 
 `npm start` 在 Windows／WSL 打开 Windows 原生 CrossPet。`DOTNET` 可指定 .NET SDK 可执行文件。
 

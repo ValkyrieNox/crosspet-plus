@@ -14,6 +14,7 @@ fi
 
 task_packages=(
   CrossPet-Windows.zip
+  CrossPet-Windows-Setup.exe
   "CrossPet-Plus-$task_version-macOS-arm64.zip"
   "CrossPet-Plus-$task_version-macOS-x64.zip"
 )

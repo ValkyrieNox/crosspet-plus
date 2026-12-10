@@ -114,7 +114,7 @@ extension App {
                     let alert = NSAlert()
                     alert.messageText = tag.isEmpty ? (self.isPlus ? "暂未找到可用的 Mac Plus 更新包，或无法连接 GitHub" : "暂时连不上 GitHub") : "已经是最新版（\(self.currentVersion)）"
                     NSApp.activate(ignoringOtherApps: true)
-                    alert.runModal()
+                    _ = alert.runInLanguage()
                 }
             }
     }
@@ -139,7 +139,7 @@ extension App {
         alert.addButton(withTitle: "更新")
         alert.addButton(withTitle: "取消")
         NSApp.activate(ignoringOtherApps: true)
-        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        guard alert.runInLanguage() == .alertFirstButtonReturn else { return }
         updating = true
         pushSettings()
         if isPlus { startPlusUpdate(tag: r.tag); return }
@@ -184,7 +184,7 @@ extension App {
                 fail.addButton(withTitle: "打开下载页")
                 fail.addButton(withTitle: "取消")
                 NSApp.activate(ignoringOtherApps: true)
-                if fail.runModal() == .alertFirstButtonReturn { self.openRelease() }
+                if fail.runInLanguage() == .alertFirstButtonReturn { self.openRelease() }
             }
         }
         do { try p.run() } catch { progressTimer.invalidate(); updating = false; js("endUpdate()"); openRelease() }
@@ -294,8 +294,6 @@ extension App {
             if let tab = pendingSettingsTab { pendingSettingsTab = nil; webView.evaluateJavaScript("showTab(\(quote(tab)))", completionHandler: nil) }
             return
         }
-        if webView === feedbackWeb { return }   // 反馈页面自己发 get 来要信息
-        if webView === charactersWeb { pushSettings(); return }
         if webView === devWeb {
             let info = ["version": currentVersion, "feedbackPath": feedbackURL.path]
             let data = (try? JSONSerialization.data(withJSONObject: info)).flatMap { String(data: $0, encoding: .utf8) } ?? "{}"
@@ -318,7 +316,7 @@ extension App {
         if let side = defaults.string(forKey: "dock"), edgeDockEnabled {   // 上次是贴着边的
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in self?.setDock(side) }
         }
-        js("setAuraMode(\(quote(auraMode))); setShowName(\(showName)); setShowMinis(\(showMinis)); setMinisFrom(\(quote(minisFrom))); setAgyQuotaMode(\(quote(agyQuotaMode))); setEggsEnabled(\(eggsEnabled)); setPowerSave(\(powerSave)); setNeverSleep(\(noSleep)); setQuotaAggregate(\(quotaAggregate)); setCodexResets(\(codexResets)); setPeakStyle(\(quote(peakStyle))); setQuotaStyle(\(quote(quotaStyle))); setPeakSkins(\(peakSkinsJSON)); \(breakRemindersJS)")
+        js("setLanguage(\(quote(Lang.current))); setAuraMode(\(quote(auraMode))); setShowName(\(showName)); setShowMinis(\(showMinis)); setMinisFrom(\(quote(minisFrom))); setAgyQuotaMode(\(quote(agyQuotaMode))); setEggsEnabled(\(eggsEnabled)); setPowerSave(\(powerSave)); setNeverSleep(\(noSleep)); setQuotaAggregate(\(quotaAggregate)); setCodexResets(\(codexResets)); setPeakStyle(\(quote(peakStyle))); setQuotaStyle(\(quote(quotaStyle))); setPeakSkins(\(peakSkinsJSON)); \(breakRemindersJS)")
         applySizes(anchor: .corner)   // 解锁过文字大小的：按画布重设窗口，左下角不动（锁着的尺寸不变）
         updatePageHidden()
         stamps = [:]

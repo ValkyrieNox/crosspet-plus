@@ -6,6 +6,14 @@ import WebKit
 extension App {
     // MARK: 状态与额度
 
+    static func isAntigravityState(_ state: [String: Any]?) -> Bool {
+        guard let state else { return false }
+        if let cl = state["client"] as? String, !cl.isEmpty { return cl == "antigravity" }
+        if let host = state["host"] as? String, !host.isEmpty, host != "gemini" { return false }
+        let ev = state["event"] as? String ?? ""
+        return ev == "Stop" || ev == "PreInvocation" || ev == "PostToolUse"
+    }
+
     /// 读 /tmp/crosspet/<id>-state.json 和 <id>-quota.json，有变化就交给画面。
     func pollStates() {
         guard ready else { return }
@@ -24,15 +32,24 @@ extension App {
                 // 状态只认 10 分钟内的，免得开机读到旧状态
                 if kind == "state", Date().timeIntervalSince(stamp) > 600 { notePet(id, nil, "skipped", "stale"); continue }
                 guard let data = try? Data(contentsOf: url), let text = String(data: data, encoding: .utf8) else { continue }
+                let parsed = kind == "state" ? (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] : nil
                 // Account quota observations are independent of which session supplies the visible pose.
-                if kind == "state", id == "gpt", !pauseRealEvents {
-                    if text.contains("\"event\": \"Stop\"") || text.contains("\"event\":\"Stop\"") {
+                if let parsed, id == "gpt", !pauseRealEvents {
+                    if parsed["event"] as? String == "Stop" {
                         codexBusyAt = nil
                         DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in self?.refreshCodexQuota(.turnEnd) }
                     } else { codexBusyAt = stamp }
+                } else if !pauseRealEvents, id == "gemini", Self.isAntigravityState(parsed) {
+                    // 子代理可能接连结束，只在最后一次结束后刷新。
+                    if parsed?["event"] as? String == "Stop" {
+                        agyBusyAt = nil
+                        agyTurnEnd?.cancel()
+                        let ask = DispatchWorkItem { [weak self] in self?.refreshAntigravityQuota(.turnEnd) }
+                        agyTurnEnd = ask
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5, execute: ask)
+                    } else { agyBusyAt = stamp }
                 }
-                if kind == "state", let state = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-                   let pose = state["pose"] as? String {
+                if let state = parsed, let pose = state["pose"] as? String {
                     if isPlus, !clawdPresentation.nativeIsCurrent(character: id, state: state, now: Date().timeIntervalSince1970) { continue }
                     lastPose[id] = (pose, stamp)
                     // 终端里的 AI 没有独立的前台 App：跟随最近一条正在工作的事件。
@@ -48,7 +65,6 @@ extension App {
                     continue
                 }
                 devJS("logEvent(\(quote(id)), \(quote(kind)), \(text), \(pauseRealEvents))")
-                let parsed = kind == "state" ? (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] : nil
                 if pauseRealEvents { if kind == "state" { notePet(id, parsed, "skipped", "paused") }; continue }
                 if kind == "state" { notePet(id, parsed, "played") }   // 交给网页了；网页自己的判断（不是当前角色、正在演彩蛋……）在 diagnoseDisplay 里
                 if kind == "state" {
@@ -65,7 +81,7 @@ extension App {
         companions.values.forEach { $0.updateDock() }
         // 多模型宿主（DeepSeek Harness、WorkBuddy、ZCode、OpenCode，以及接了别家接口的 Claude Code、Codex）正在前台、
         // 里面换了模型：马上换成那个模型的角色
-        for host in ["deepseek", "workbuddy", "zcode", "claude", "gpt", "qwen", "kimi", "cursor", "opencode", "trae", "ccgui"] {
+        for host in ["deepseek", "workbuddy", "zcode", "claude", "gpt", "qwen", "qoder", "kimi", "cursor", "opencode", "trae", "ccgui", "minimax"] {
             let url = stateDir.appendingPathComponent("\(host)-host.json")
             guard let stamp = (try? FileManager.default.attributesOfItem(atPath: url.path))?[.modificationDate] as? Date,
                   stamp != stamps["\(host)-host"] else { continue }

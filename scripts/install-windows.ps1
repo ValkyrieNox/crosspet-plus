@@ -24,6 +24,13 @@ $version = (Get-Content -Raw -LiteralPath (Join-Path $BuildDir 'VERSION')).Trim(
 if ($version -notmatch '^[0-9A-Za-z.+-]+$') { throw 'Invalid package version.' }
 $stamp = Get-Date -Format 'yyyyMMdd-HHmmss-fff'
 $destination = Join-Path $env:LOCALAPPDATA 'Programs\CrossPet'
+$setupRecord = Join-Path $env:LOCALAPPDATA 'CrossPet\windows-install-path.txt'
+if (Test-Path -LiteralPath $setupRecord -PathType Leaf) {
+  $setupExe = [IO.File]::ReadAllText($setupRecord).Trim()
+  if ($setupExe -and (Test-Path -LiteralPath $setupExe -PathType Leaf)) {
+    throw 'CrossPet is managed by Setup. Use the Setup installer to update it.'
+  }
+}
 if ([IO.Path]::GetFullPath($destination) -eq [IO.Path]::GetFullPath($BuildDir)) { throw 'Run the installer from an extracted package, not the current installation.' }
 $backup = Join-Path $env:LOCALAPPDATA "CrossPet Plus\backups\$stamp"
 $staged = "$destination.new-$stamp"

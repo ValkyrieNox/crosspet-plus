@@ -1,7 +1,7 @@
 {
   "crosspet": {
     "repository": "https://github.com/lokicorvus/crosspet",
-    "commit": "50691433a7da3a23fdba9a780f7e94378b377f4a",
+    "commit": "43eaeffad8463bcdb19f186603ac87cd35975e2a",
     "sourceLocation": ".",
     "codeLicense": "MIT",
     "artLicense": "CC-BY-NC-SA-4.0"

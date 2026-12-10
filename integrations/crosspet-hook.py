@@ -6,6 +6,8 @@
     python3 crosspet-hook.py <角色id> <事件名>  # 事件 JSON 里不带事件名的（Antigravity）
     python3 crosspet-hook.py workbuddy          # 一个程序里能用好几家模型（WorkBuddy、ZCode、Hermes Agent）：按模型选角色
     python3 crosspet-hook.py trae               # TRAE（字节）：事件里没有模型名，默认由豆包来演
+    python3 crosspet-hook.py qoder              # Qoder（阿里）：按当前模型选角色，认不出的由千问来演
+    python3 crosspet-hook.py minimax            # MiniMax Code（桌面版）：按当前模型选角色，默认由 MiniMax 来演
     python3 crosspet-hook.py --ensure           # 只确保桌宠在跑（没开着就打开；用户手动退出过或关了这个功能就不管）
 钩子事件 JSON 从 stdin 传入。认得 Claude Code、Codex、DeepSeek Harness、Gemini CLI、Antigravity 的事件。
 
@@ -31,8 +33,14 @@ BIG_JOB_TOOLS = 8  # 一轮里用了这么多次工具，结束时「得意」�
 
 character = sys.argv[1] if len(sys.argv) > 1 else "claude"
 default_data = Path(os.environ.get("CROSSPET_DATA_DIR") or str(Path(os.environ.get("LOCALAPPDATA", str(Path.home() / "AppData/Local"))) / "CrossPet"))
-# 桌宠的数据目录（角色、退出记号）：设了 CROSSPET_DATA_DIR 就用它（测试也靠它），没设时 Windows 在 %LOCALAPPDATA%\CrossPet，macOS 在 Application Support
-app_data = default_data if (os.name == "nt" or os.environ.get("CROSSPET_DATA_DIR")) else Path.home() / "Library/Application Support/CrossPet"
+# 桌宠的数据目录（角色、退出记号）：设了 CROSSPET_DATA_DIR 就用它（测试也靠它），没设时 Windows 在 %LOCALAPPDATA%\CrossPet，Linux 在 XDG_DATA_HOME/crosspet，macOS 在 Application Support
+if os.name == "nt" or os.environ.get("CROSSPET_DATA_DIR"):
+    app_data = default_data
+elif sys.platform.startswith("linux"):
+    _xdg_data = os.environ.get("XDG_DATA_HOME")
+    app_data = (Path(_xdg_data) if _xdg_data else (Path.home() / ".local/share")) / "crosspet"
+else:
+    app_data = Path.home() / "Library/Application Support/CrossPet"
 state_dir = Path(os.environ.get("CROSSPET_STATE_DIR") or (str(default_data / "state") if os.name == "nt" else "/tmp/crosspet"))
 
 # ---- 事件记录（反馈「AI 干活时她没反应」用）：数据目录 events/<接入名>.jsonl，每条事件一行，记处理结果 ----
@@ -198,8 +206,13 @@ def app_started_at():
                 secs = secs * 60 + int(piece)
             procs[int(parts[0])] = (int(parts[1]), secs + int(days or 0) * 86400, parts[3])
     pid = os.getpid()
+    linux_roots = {"systemd", "init", "hyprland", "sway", "niri", "i3", "gnome-shell", "kwin_wayland", "plasmashell", "xfce4-session", "dbus-daemon"}
     while pid in procs and procs[pid][0] > 1 and procs[pid][0] in procs:
-        pid = procs[pid][0]
+        parent = procs[pid][0]
+        p_comm = procs[parent][2].rsplit("/", 1)[-1].lower()
+        if sys.platform.startswith("linux") and p_comm in linux_roots:
+            break
+        pid = parent
     if pid not in procs:
         return 0, ""
     name = procs[pid][2]
@@ -234,7 +247,15 @@ def ensure_pet() -> str:
         if handle:
             kernel32.CloseHandle(handle)
             return "已经在跑"
-        exe = Path(os.environ.get("LOCALAPPDATA", str(Path.home() / "AppData/Local"))) / "Programs/CrossPet/CrossPet.exe"
+        local = Path(os.environ.get("LOCALAPPDATA", str(Path.home() / "AppData/Local")))
+        exe = local / "Programs/CrossPet/CrossPet.exe"
+        try:
+            location = (local / "CrossPet/windows-install-path.txt").read_text(encoding="utf-8-sig").strip()
+            chosen = Path(location)
+            if chosen.is_absolute() and chosen.name.lower() == "crosspet.exe" and chosen.is_file():
+                exe = chosen
+        except (OSError, ValueError):
+            pass
         if not exe.exists():
             return f"不打开：没找到 {exe}"
         # 一律交给已经在跑的资源管理器去打开（和从开始菜单打开一样），不由钩子直接启动：
@@ -254,6 +275,21 @@ def ensure_pet() -> str:
             return "已经在跑"
         except Exception:
             pass
+        if sys.platform.startswith("linux"):
+            import shutil
+            launcher = shutil.which("crosspet")
+            if not launcher:
+                cand = Path.home() / ".local/bin/crosspet"
+                if cand.is_file() and os.access(cand, os.X_OK):
+                    launcher = str(cand)
+            if not launcher:
+                cand = app_data / "launcher"
+                if cand.is_file() and os.access(cand, os.X_OK):
+                    launcher = str(cand)
+            if not launcher:
+                return "不打开：没找到 crosspet 启动命令"
+            subprocess.Popen([launcher], start_new_session=True, **quiet)
+            return fresh_note + "已打开"
         # -g：在后台打开，不抢你正在用的窗口的焦点
         bundle_id = "io.github.crosspet"
         try:
@@ -484,8 +520,15 @@ ledger_info["client"] = client   # 上面 Grok 可能把宿主换掉了，以这
 # 从门禁到状态、模型路由、会话卡片写完共用一把宿主锁。只锁 turn_gate 会留下
 # 「工具已获准 → Stop 写完 → 旧工具才替换状态」的窗口。写完会话再关句柄；异常退出也会释放。
 def event_lock(owner: str):
-    state_dir.mkdir(parents=True, exist_ok=True)
-    lock = open(state_dir / f".{owner}-events.lock", "a+b")
+    try:
+        state_dir.mkdir(parents=True, exist_ok=True)
+        lock = open(state_dir / f".{owner}-events.lock", "a+b")
+    except PermissionError:
+        # Windows 上 TRAE 的沙箱不让写 %LOCALAPPDATA%\CrossPet\state（#61）：在 TRAE 的钩子日志里留句怎么办
+        if os.environ.get("TRAE_SANDBOX_SBOX_ID"):
+            print(f"CrossPet：TRAE 沙箱不让写 {state_dir}。请在 TRAE 设置 → Hooks 里把「Hooks 命令运行方式」改成不用沙箱，"
+                  "或在 设置 → 对话流 → 自定义沙箱配置 里允许读写这个文件夹", file=sys.stderr)
+        raise
     try:
         deadline = time.monotonic() + .75
         while True:
@@ -603,15 +646,23 @@ try:
 except Exception:
     pass
 
-# 多模型宿主（WorkBuddy、ZCode、Hermes Agent、Qwen Code、Kimi Code、OpenCode）：事件里带当前模型名就按它选角色；认不出的模型（混元、Kimi、GLM……）
+# 多模型宿主（WorkBuddy、ZCode、Hermes Agent、Qwen Code、Qoder、Kimi Code、OpenCode、MiniMax Code）：事件里带当前模型名就按它选角色；认不出的模型（混元、Kimi、GLM……）
 # 写给「当前角色」（current），桌宠用正在显示的角色演，不换人。当前角色另外记在 <宿主>-host.json，
 # 桌宠切到这个程序的窗口时按它换角色
-MULTI_MODEL_HOSTS = ("workbuddy", "zcode", "hermes", "qwen", "kimi", "opencode", "trae", "ccgui")
-# ZCode 默认用智谱的 GLM；Qwen Code、Kimi Code 默认用自家的模型。它们只在会话开始时告诉模型名，
+MULTI_MODEL_HOSTS = ("workbuddy", "zcode", "hermes", "qwen", "qoder", "kimi", "opencode", "trae", "ccgui", "minimax")
+# ZCode 默认用智谱的 GLM；Qwen Code、Qoder默认用千问的Qwen；Kimi Code 默认用Kimi的Kimi。它们只在会话开始时告诉模型名，
 # 之后的事件按会话 id 查当时记下的模型
 # TRAE 的钩子事件里一直没有模型名（2026-11 TRAE CN 3.4 实测），只能按默认：字节自家的豆包
-HOST_DEFAULT_MODEL = {"zcode": "glm", "qwen": "qwen", "kimi": "kimi", "trae": "doubao"}
+HOST_DEFAULT_MODEL = {"zcode": "glm", "qwen": "qwen", "qoder": "qwen", "kimi": "kimi", "trae": "doubao", "minimax": "minimax"}
 characters_dir = app_data / "characters"
+
+
+# Qoder 先把模型的内部代号换成显示名再传给钩子，没读到模型表时直接传代号（Qoder CN 0.6.2）
+QODER_MODEL_KEYS = {"gmodel": "glm", "gfmodel": "glm", "gm51model": "glm", "kmodel": "kimi",
+                    "dmodel": "deepseek", "dfmodel": "deepseek", "mmodel": "minimax",
+                    "qmodel": "qwen", "qfmodel": "qwen", "q37fmodel": "qwen",
+                    # 按档位自动选模型：不知道实际是哪家的，千问来演
+                    "auto": "qwen", "lite": "qwen", "fast": "qwen", "efficient": "qwen", "performance": "qwen", "ultimate": "qwen"}
 
 
 def character_for_model(model: str):
@@ -625,6 +676,8 @@ def character_for_model(model: str):
         return "kimi"
     if "doubao" in m:   # 火山方舟的 doubao-seed-…、doubao-1.5-pro-…
         return "doubao"
+    if "minimax" in m or m.startswith("abab"):   # MiniMax-M2.5、minimax/minimax-m2（OpenRouter）；abab6.5s-chat 是它的老模型
+        return "minimax"
     if "grok" in m:   # xAI 的 grok-4.7、OpenRouter 的 x-ai/grok-…
         return "grok"
     if "deepseek" in m:
@@ -636,6 +689,33 @@ def character_for_model(model: str):
     if m.startswith(("gpt", "o1", "o3", "o4", "codex", "chatgpt")) or "openai" in m:
         return "gpt"
     return None
+
+
+def qoder_character(model: str):
+    """Qoder 的模型名或内部代号（后面可能带 _latest、_38max……）是谁的；认不出是 None"""
+    return character_for_model(model) or QODER_MODEL_KEYS.get(re.sub(r"_.*$", "", model.lower()))
+
+
+def qoder_transcript_model() -> str:
+    """Qoder 发消息的事件不带模型名，但在对话里换模型时会先往会话文件里写一行 runtime-config：读最后一行里的代号。
+    不读的话要等答完才知道换了模型，发消息时还是旧角色出来。只看文件末尾，读不到、认不出就是空"""
+    try:
+        with open(str(event.get("transcript_path") or ""), "rb") as f:
+            f.seek(max(0, f.seek(0, 2) - 1_000_000))
+            lines = f.read().splitlines()
+    except (OSError, ValueError):
+        return ""
+    for line in reversed(lines):
+        if b"runtime-config" not in line:
+            continue
+        try:
+            row = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(row, dict) and row.get("type") == "runtime-config":
+            model = row.get("model")
+            return model if isinstance(model, str) and qoder_character(model) else ""
+    return ""
 
 
 def remember_session_model(host: str, fallback: str = "") -> str:
@@ -692,6 +772,8 @@ def character_for_url(url: str):
         return "kimi"
     if "x.ai" in u:   # api.x.ai
         return "grok"
+    if "minimax" in u:   # api.minimaxi.com、api.minimax.io 的 Anthropic 兼容接口
+        return "minimax"
     return None
 
 
@@ -705,7 +787,7 @@ def installed(c) -> bool:
 # 另外看环境变量里的模型名和接口地址
 SELF_HOSTS = ("claude", "gpt")
 # 宿主名同时也是角色名的：它们的 <名字>-sessions.json 被多会话状态占用，记模型要另开一个文件（见 remember_session_model）
-NAMED_HOSTS = SELF_HOSTS + ("qwen", "kimi")
+NAMED_HOSTS = SELF_HOSTS + ("qwen", "kimi", "minimax")
 if character in SELF_HOSTS:
     host = character
     # 先看事件里的模型名（Claude Code 会话开始时给的、Codex 每条都给的，是实际要用的那个）；
@@ -728,11 +810,19 @@ if character in SELF_HOSTS:
 
 if character in MULTI_MODEL_HOSTS:
     host = character
+    if host == "qoder" and event.get("hook_event_name") == "UserPromptSubmit" and not event.get("model"):
+        event["model"] = qoder_transcript_model()
     model = remember_session_model(host)
-    mapped = character_for_model(model)
+    mapped = qoder_character(model) if host == "qoder" else character_for_model(model)
     # 对应的角色还没装（比如还没画立绘的新角色）：当成认不出的模型，由当前角色来演
     if mapped and not installed(mapped):
         mapped = None
+    # Qoder 认不出的模型（促销期把匿名模型 HungerG 放首位等）由千问来演，状态记在千问名下。
+    # 只限 Qoder：ZCode、Qwen Code、Kimi Code 等认不出的模型照旧由当前角色来演（设置页的说明就是这么写的）
+    if not mapped and host == "qoder":
+        default_model = HOST_DEFAULT_MODEL.get(host, None)
+        own = character_for_model(default_model) if default_model else None
+        mapped = own if installed(own) else None
     character = mapped or "current"
     event["model"] = model
     if model:
@@ -996,7 +1086,7 @@ ANTIGRAVITY_TOOLS = {
     "running": ("run_command", "command_status", "send_command_input", "read_terminal", "shell_exec", "execute_notebook"),
     "searching": ("search_web", "read_url_content", "open_browser_url", "read_browser_page", "browser_subagent"),
     "drawing": ("generate_image",),
-    "delegating": ("invoke_subagent",),
+    "delegating": ("invoke_subagent", "send_message"),   # send_message：给子代理捎话
 }
 # 这些是 Antigravity 内部的记账 / 提问步骤，不算干活
 ANTIGRAVITY_IGNORE = ("task_boundary", "notify_user", "planner_response", "ask_question", "ask_permission",
@@ -1018,6 +1108,15 @@ def pose_for_tool(t: str) -> str:
     # 画图：Codex 内置 image_gen 工具，或用脚本 image_gen.py 生成
     if any(k in t for k in ("image_gen", "imagegen", "generate_image", "video_gen", "draw", "paint")) or "image_gen" in tool_input:
         return "drawing"
+    # MiniMax Code 自带的生图、生视频（image_synthesize、gen_videos、batch_text_to_video……）
+    if t in ("image_synthesize", "gen_videos", "submit_video_generation", "batch_image_to_video", "batch_text_to_video"):
+        return "drawing"
+    # MiniMax Code：看图 / 看视频 / 听音频（images_understand……）、在本地代码里语义搜索、代码审查，都算看资料；
+    # 派给别的智能体的活（assignment_create……）算派小帮手（名字里的 create 别当成写文件）
+    if t.endswith("_understand") or t in ("workspace_semantic_search", "code_review"):
+        return "reading"
+    if t.startswith("assignment_"):
+        return "delegating"
     # Hermes Agent：在本地找文件 / 翻历史会话 / 看终端输出 / 看图，都算看资料（名字里带 search，别当成上网搜）
     if t in ("search_files", "session_search", "read_terminal", "vision_analyze"):
         return "reading"
@@ -1101,6 +1200,10 @@ elif name in ("PermissionRequest",):
     pose = "asking"  # 等你授权（Codex、Kimi Code）
 elif name in ("PermissionResult",):
     pose = "thinking"  # 你点了同意 / 拒绝（Kimi Code）：回去接着干
+elif name in ("Elicitation",):
+    pose = "asking"  # 等你填信息（Qoder CN）
+elif name in ("ElicitationResult",):
+    pose = "thinking"  # 填完了：回去接着干
 elif name in ("Notification",):
     kind = str(event.get("notification_type", "")).lower()
     message = str(event.get("message", "")).lower()
@@ -1172,6 +1275,7 @@ state = {"pose": pose, "event": name, "tool": tool, "ts": time.time(),
          "commandPreview": {"label": label, "status": status, "output": output, "callId": call_id} if label else None}
 prev = {}
 same_context = False
+borrowed = False
 try:
     prev_path = client_state if client_state and client_state.exists() else state_dir / f"{character}-state.json"
     prev = json.loads(prev_path.read_text())
@@ -1202,6 +1306,13 @@ try:
             and prev.get("event") == "PreToolUse" and time.time() - float(prev.get("ts", 0)) < 3
             and same_context and (not post_tool or correlated_call)):
         state.update(after=prev.get("pose"), afterTs=prev.get("ts"), tool=prev.get("tool", ""))
+    elif pose == "thinking" and arg_event and name == "PreInvocation" and prev.get("host") == source_host:
+        # Antigravity 子代理另开会话，沿用同一次派小帮手动作，但不写进子代理的卡片。
+        carried = prev.get("event") == "PreInvocation" and prev.get("after") == "delegating"
+        at = prev.get("afterTs") if carried else prev.get("ts")
+        if (carried or (prev.get("event") == "PreToolUse" and prev.get("pose") == "delegating")) and time.time() - float(at or 0) < 3:
+            state.update(after="delegating", afterTs=at, tool=prev.get("tool", ""))
+            borrowed = True
 except Exception:
     pass
 if state.get("commandPreview") and (result_session or input_session):
@@ -1301,7 +1412,7 @@ session_id = str(event.get("session_id") or event.get("sessionId") or event.get(
 if session_id and (pose or name == "SessionEnd"):
     try:
         update_sessions(session_id, None if name == "SessionEnd" else
-                        {"pose": state.get("after") or pose if pose == "thinking" else pose, "event": name, "ts": time.time(),
+                        {"pose": (state.get("after") or pose) if pose == "thinking" and not borrowed else pose, "event": name, "ts": time.time(),
                          "client": client, "commandName": state.get("commandName", ""),
                          "commandPreview": state.get("commandPreview"), "commandPreviewAt": state.get("commandPreviewAt")})
     except Exception:

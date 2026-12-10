@@ -83,10 +83,10 @@ final class Companion: NSObject, WKNavigationDelegate {
         let drag = DragView(frame: container.bounds)
         drag.autoresizingMask = [.width, .height]
         drag.originKey = originKey
-        drag.onClick = { [weak self, weak drag] p in
+        drag.onClick = { [weak self, weak drag] p, count in
             guard let self, let drag else { return }
             let z = max(self.web.pageZoom, 0.01)
-            self.js(String(format: "handleClick('pat', %.1f, %.1f)", p.x / z, (drag.bounds.height - p.y) / z))
+            self.app.petClicked(count: count, x: p.x / z, y: (drag.bounds.height - p.y) / z) { self.js($0) }
         }
         drag.onMenu = { [weak self, weak drag] e in if let self, let drag { self.showMenu(e, in: drag) } }
         drag.onDragStart = { [weak self] in self?.app.closeNotebook(); self?.undock() }
@@ -157,6 +157,7 @@ final class Companion: NSObject, WKNavigationDelegate {
         if d["angered"] as? Bool == true { app.js("noteAngry(\(app.quote(character)))") }
         if d["slept"] as? Bool == true { app.js("friendEvent(\(app.quote(character)), 'sleep')") }   // 她睡着了：旁边的朋友小声说一句
         if d["gone"] as? Bool == true { close() }
+        if d["openApp"] as? Bool == true { app.openDesktopApp(character: character, client: client) { [weak self] in self?.js($0) } }   // 点她打开对应应用（App+AppClick）
     }
 
     /// 列表里同一个 id 的新内容：收编了客户端（key / client 变了）、小字变了、额度归不归她、对调成了别的角色
@@ -178,7 +179,7 @@ final class Companion: NSObject, WKNavigationDelegate {
         client = newClient; quota = newQuota; label = newLabel
         guard ready else { return }
         if roleChanged { js("setRole('companion', \(roleInfoJSON))") }   // 页面按新的 label 改小字
-        if characterChanged { js("setCharacter(\(app.quote(character)))") }   // 噗一下换成她、说登场招呼
+        if characterChanged { js("setCharacter(\(app.quote(character)), true)") }   // 噗一下换成她。只有和主桌宠对调才会走到这里：她是被换下来的，不是新来的，不说登场招呼
         if clientChanged { app.feedCompanion(self) }
         else if quotaChanged {
             if quota { app.quotaCodes(character).forEach { js($0) } } else { js("setQuota(\(app.quote(character)), null)") }
@@ -244,7 +245,7 @@ final class Companion: NSObject, WKNavigationDelegate {
         let settings = NSMenuItem(title: "设置…", action: #selector(openSettings), keyEquivalent: "")
         settings.target = self
         menu.addItem(settings)
-        NSMenu.popUpContextMenu(menu, with: event, for: view)
+        NSMenu.popUpContextMenu(menu.inLanguage(), with: event, for: view)
     }
     @objc func pat() { js("handleClick('pat')") }
     @objc func poke() { js("handleClick('poke')") }
