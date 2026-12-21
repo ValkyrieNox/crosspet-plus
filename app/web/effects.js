@@ -123,7 +123,7 @@ const terminal = (commandName = '', preview = null) => {
   const shortOutput = !/[\r\n]/.test(output) && width(output) <= 19 ? output : ''
   const result = status === 'running' ? fallback.running : shortOutput
     ? (width(marker + shortOutput) <= 19 ? marker + shortOutput : shortOutput) : fallback[status] || 'Finished'
-  return `<g><rect x="${x}" y="${y}" width="180" height="86" rx="8" fill="#262626" stroke="#fff" stroke-width="3"/>` +
+  return `<g class="terminal"><rect x="${x}" y="${y}" width="180" height="86" rx="8" fill="#262626" stroke="#fff" stroke-width="3"/>` +
     `<circle cx="${x + 12}" cy="${y + 11}" r="4" fill="#ff5f56"/><circle cx="${x + 24}" cy="${y + 11}" r="4" fill="#ffbd2e"/><circle cx="${x + 36}" cy="${y + 11}" r="4" fill="#27c93f"/>` +
     `<svg x="${x + 10}" y="${y + 24}" width="160" height="50" overflow="hidden">` +
     `<text x="0" y="16" font-size="14" fill="#e8e8e8" font-family="monospace">${escape('$ ' + fit(label, 17))}</text>` +

@@ -6,7 +6,7 @@
 
 ![CrossPet 角色](docs/images/characters.webp)
 
-当前原版基线为 CrossPet 1.4.3。新版设置支持简体中文、繁体中文和英文，角色可双击打开对应 AI 应用，并增加 MiniMax 角色和 MiniMax Code、Qoder 接入。原版 Linux 实验版可从源码运行，详见 [原版说明](README-CROSSPET-UPSTREAM.md)。
+当前原版基线为 CrossPet 1.4.4，新增抽卡、卡册、三套皮肤和随机换装。新版设置支持简体中文、繁体中文和英文，角色可双击打开对应 AI 应用，并增加 MiniMax 角色和 MiniMax Code、Qoder 接入。原版 Linux 实验版可从源码运行，详见 [原版说明](README-CROSSPET-UPSTREAM.md)。
 
 原生桌宠基于 CrossPet 1.4.1，包含迷你小帮手、豆包角色、群星 GPT 皮肤，以及 OpenCode、TRAE 和 CC GUI 的原生接入。原版功能详见 [CrossPet 上游说明](README-CROSSPET-UPSTREAM.md)。
 

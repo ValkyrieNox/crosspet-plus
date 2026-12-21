@@ -44,7 +44,10 @@ function copy(src,dst=src) {
 const bin = "app/windows/bin/Release/net48";
 for (const file of ["CrossPet.exe","CrossPet.exe.config","Microsoft.Web.WebView2.Core.dll","Microsoft.Web.WebView2.Wpf.dll","Microsoft.Web.WebView2.WinForms.dll","runtimes"]) copy(`${bin}/${file}`,file);
 copy("app/web","web");
-copy("characters"); copy("integrations"); copy("tools/integrate.py");
+const python = process.platform === "win32" ? "python" : "python3";
+// Setup and resource sync require the catalog and a version stamp for bundled skins.
+run(python,["tools/packs.py","stage",out,"--with-skins"]);
+copy("integrations"); copy("tools/integrate.py");
 for (const file of ["VERSION","LICENSE","LICENSE-AGPL-3.0","UPSTREAMS.json"]) copy(file);
 for (const file of ["apps.json","install.cmd","uninstall.cmd"]) copy(`app/windows/${file}`,file);
 copy("scripts/install-windows.ps1","install.ps1");
@@ -59,7 +62,6 @@ for (const name of fs.readdirSync(out).filter(n=>n.endsWith(".ps1"))) {
   const file = path.join(out,name);
   fs.writeFileSync(file,"\uFEFF"+fs.readFileSync(file,"utf8").replace(/^\uFEFF/,""));
 }
-const python = process.platform === "win32" ? "python" : "python3";
 run(python,["-c","import sys,zipfile; zipfile.ZipFile(sys.argv[1]).extractall(sys.argv[2])",archive,path.join(out,"python")]);
 console.log(`Native CrossPet ${version} + Clawd service: ${out}`);
 if (!process.argv.includes("--dir")) {

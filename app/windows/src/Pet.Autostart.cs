@@ -52,6 +52,7 @@ namespace CrossPet
         public void Quit()
         {
             StopClawdService();
+            Store.FlushSettings();
             foreground?.Dispose();
             tray.Visible = false; tray.Dispose();
             Application.Current.Shutdown();

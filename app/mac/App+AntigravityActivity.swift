@@ -10,19 +10,21 @@ extension App {
             return
         }
         agyActivityInFlight = true
-        let session = agyActivitySession
-        let cached = agyActivityPort
+        let session = Self.agySession
+        let cached = agyActivityRoute
         DispatchQueue.global(qos: .utility).async { [weak self] in
             guard let self else { return }
-            guard let (pid, token, port, _) = self.antigravityServer() else { self.finishAntigravityActivity(nil, pid: nil); return }
-            let ports = port.map { [$0] } ?? cached.flatMap { $0.pid == pid ? [$0.port] : nil } ?? self.listeningPorts(pid)
-            self.askAntigravityActivity(pid: pid, token: token, ports: ports, session: session)
+            guard let server = Self.antigravityHub(dirs: Array(Self.agyDaemonDirs.prefix(1)), alive: Self.pidAlive) ?? Self.antigravityServer(), !server.token.isEmpty else { self.finishAntigravityActivity(nil, pid: nil); return }
+            let known = cached.flatMap { $0.pid == server.pid ? $0.route : nil }
+            let ports = server.https == nil && server.http == nil && known == nil ? Self.listeningPorts(server.pid) : []
+            let routes = Self.agyRoutes(cached: known, https: server.https, http: server.http, listening: ports)
+            self.askAntigravityActivity(pid: server.pid, token: server.token, routes: routes, session: session)
         }
     }
 
-    private func askAntigravityActivity(pid: Int32, token: String, ports: [Int], session: URLSession) {
-        guard let port = ports.first else { finishAntigravityActivity(nil, pid: pid); return }
-        let endpoint = "https://127.0.0.1:\(port)/exa.language_server_pb.LanguageServerService/GetAllCascadeTrajectories"
+    private func askAntigravityActivity(pid: Int32, token: String, routes: [AgyRoute], session: URLSession) {
+        guard let route = routes.first else { finishAntigravityActivity(nil, pid: pid); return }
+        let endpoint = "\(route.scheme)://127.0.0.1:\(route.port)/exa.language_server_pb.LanguageServerService/GetAllCascadeTrajectories"
         var request = URLRequest(url: URL(string: endpoint)!)
         request.httpMethod = "POST"
         request.httpBody = Data("{}".utf8)
@@ -34,20 +36,20 @@ extension App {
             guard (response as? HTTPURLResponse)?.statusCode == 200, let data, data.count <= 8_000_000,
                   let object = try? JSONSerialization.jsonObject(with: data),
                   let rows = AntigravityActivity.sessions(object, now: Date().timeIntervalSince1970) else {
-                self.askAntigravityActivity(pid: pid, token: token, ports: Array(ports.dropFirst()), session: session)
+                self.askAntigravityActivity(pid: pid, token: token, routes: Array(routes.dropFirst()), session: session)
                 return
             }
-            self.finishAntigravityActivity(rows, pid: pid, port: port)
+            self.finishAntigravityActivity(rows, pid: pid, route: route)
         }.resume()
     }
 
-    private func finishAntigravityActivity(_ rows: [String: [String: Any]]?, pid: Int32?, port: Int? = nil) {
+    private func finishAntigravityActivity(_ rows: [String: [String: Any]]?, pid: Int32?, route: AgyRoute? = nil) {
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
             self.agyActivityInFlight = false
             guard self.ready, !self.pauseRealEvents else { return }
-            guard let rows, let pid, let port else {
-                self.agyActivityPort = nil
+            guard let rows, let pid, let route else {
+                self.agyActivityRoute = nil
                 self.clearAntigravityActivity()
                 return
             }
@@ -58,7 +60,7 @@ extension App {
             let source = "antigravity-desktop:\(pid)"
             if self.agyActivitySource != source { self.clearAntigravityActivity() }
             self.agyActivitySource = source
-            self.agyActivityPort = (pid, port)
+            self.agyActivityRoute = (pid, route)
             self.agyDesktopSessions = rows
             let merged = self.mergedClawdSessions("gemini", ClawdSnapshot.json(self.nativeSessions("gemini")))
             self.js("setSessions('gemini', \(merged))")
