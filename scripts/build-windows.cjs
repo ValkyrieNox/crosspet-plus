@@ -44,6 +44,7 @@ function copy(src,dst=src) {
 const bin = "app/windows/bin/Release/net48";
 for (const file of ["CrossPet.exe","CrossPet.exe.config","Microsoft.Web.WebView2.Core.dll","Microsoft.Web.WebView2.Wpf.dll","Microsoft.Web.WebView2.WinForms.dll","runtimes"]) copy(`${bin}/${file}`,file);
 copy("app/web","web");
+copy("docs/插件.md","web/插件开发.md");
 const python = process.platform === "win32" ? "python" : "python3";
 // Setup and resource sync require the catalog and a version stamp for bundled skins.
 run(python,["tools/packs.py","stage",out,"--with-skins"]);

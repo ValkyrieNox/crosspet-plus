@@ -25,17 +25,17 @@ ADAPTERS = {
 
 # Plus-specific adaptations are pinned as complete files.
 APPROVED_SOURCE_BLOBS = {
-    "app/windows/src/Pet.Packs.cs": "210b292e2b32a9c574cb56d78c6d252b65873bbf",
-    "app/windows/src/Pet.Cards.cs": "d44a62ebb2e5ffbcabbe430ad42e860c843f76e4",
-    "app/windows/src/Pet.Companions.cs": "e3c669beff48951cd83197de73de9a21eb39ffa7",
+    "app/windows/src/Pet.Packs.cs": "8c119c269a0f186282c63bf6af8c0946a00f3567",
+    "app/windows/src/Pet.Cards.cs": "db904f2211e7c53fb526a8b56e415e49d2666f53",
+    "app/windows/src/Pet.Companions.cs": "1a0cd5f3be7255bc639000a14d12cf8e6cc802ba",
     "app/windows/src/Pet.Settings.cs": "880eb1c9c7568a539afcc1598330f6052243bdf7",
-    "app/windows/src/Companion.cs": "0d09e504b1b8cd9ab73b5fd7a0c00c2f43efb8ac",
+    "app/windows/src/Companion.cs": "faebd9f03cf46b41907c435e5e134d60fd825e12",
     "app/windows/src/AntigravityQuota.cs": "f140ff59ae02e4175e1ba38ecc4f5ee055d37319",
     "app/web/quota-bars.js": "0b285175c4db4d2d5c8cab87fa699ae56e4636d5",
-    "app/web/index.html": "b77d16040255ae119a1b54e63b5ba2265f5cd768",
-    "app/web/settings.html": "6e1b0ebd03d44cd5dd386feb6c51c1f8ca2c7a8a",
+    "app/web/index.html": "d37c60e9d946dd6b9947a1baa62697f5a48da358",
+    "app/web/settings.html": "75435903ac63976871fc75714a7a717b0da7738b",
     "app/web/effects.js": "aad224337139e5fb34ad2d75aa15aecf0c7b75ed",
-    "app/web/en.js": "19f6cea06aa9252df7691d4f06109b9e9cb53ae4",
+    "app/web/en.js": "ae7b5df5fd8ff28ec96958742d55860bb9db85ea",
     "tools/build-windows-setup.ps1": "50e0daf420ab28410f79b7b5c135ef6b7dacd25d",
     "tools/character.py": "037a6cd242992a8e488fa977eac09e4055b49de8",
 }
